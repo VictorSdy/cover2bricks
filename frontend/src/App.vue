@@ -11,7 +11,9 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const imgEl = ref<HTMLImageElement | null>(null)
 let cropper: Cropper | null = null
 
-const backendUrl = 'http://127.0.0.1:8000'
+// In production (static serve), API is on the same origin
+// In dev mode, Vite proxy forwards /convert to the backend
+const backendUrl = ''
 
 const bricksPerSide = ref(32)
 const cellSize = ref(24)

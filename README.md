@@ -11,41 +11,67 @@ A web application that converts vinyl cover images or regular images into LEGO m
 - Support for 32x32 bricks (~25x25 cm) and 64x64 bricks (~50x50 cm) builds
 - Real-time preview of the mosaic
 
-## Technical Requirements
+## Quick Start (Docker — recommended)
 
-### Backend
-- Python 3.8+
-- FastAPI
-- Pillow
-- ReportLab
-- uvicorn
+Requires Docker. One command:
 
-### Frontend
-- Node.js 16+
-- Vue 3
-- TypeScript
-- Cropper.js
-
-## Quick Start
-
-1. Start the backend:
 ```bash
-cd backend
-pip install -r requirements.txt
-python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+~/cover2bricks
 ```
 
-2. Start the frontend:
+Or from the project directory:
+
 ```bash
-cd frontend
-npm install
-npm run dev
+cd ~/dev/python/cover2bricks
+docker compose up -d
 ```
 
-3. Open http://localhost:5173 in your browser
+Open **http://localhost:8000** in your browser.
 
-There is live preview but you can use the `Generate PNG preview` button if needed.  
-You **need** to press `Generate PDF plan` in order to get the building instructions and the parts list csv generated.
+The first run builds the Docker image automatically (multi-stage: Node build → Python slim runtime).
+
+### Custom port
+
+```bash
+COVER2BRICKS_PORT=9000 docker compose up -d
+```
+
+Or copy `.env.example` to `.env` and edit.
+
+## Development (hot-reload)
+
+Requires Node.js 16+ and Python 3.8+ locally.
+
+```bash
+cd ~/dev/python/cover2bricks
+bash backend/dev.sh
+```
+
+This starts:
+- Backend on http://localhost:8000 (uvicorn with --reload)
+- Frontend on http://localhost:5173 (Vite dev server with API proxy)
+
+## Project Structure
+
+```
+cover2bricks/
+├── Dockerfile              # Multi-stage build for production
+├── docker-compose.yml      # One-command deployment
+├── .env.example            # Configuration template
+├── deploy.sh               # Build & deploy script
+├── Makefile                # Convenience commands
+├── backend/
+│   ├── main.py             # FastAPI app
+│   ├── utils.py            # Image processing utilities
+│   ├── palette.py          # LEGO color palette loader
+│   ├── colorspalette.csv   # LEGO color database
+│   └── requirements.txt    # Python dependencies
+├── frontend/
+│   ├── src/App.vue         # Vue 3 SPA
+│   ├── src/main.ts         # Entry point
+│   └── vite.config.ts      # Vite configuration
+└── output/                 # Generated PDFs and CSVs
+```
 
 ## Output Files
 
@@ -54,8 +80,16 @@ You **need** to press `Generate PDF plan` in order to get the building instructi
 
 The PDF file can be downloaded on its own or in a zip file with the parts list file.
 
+## Technical Requirements
 
+### Production (Docker)
+- Docker Engine 24+
+
+### Development (local)
+- Python 3.8+
+- Node.js 16+
+- npm
 
 ## TODO
 
-[ ] Automatic addition of 1x2 bricks to connect the 32x32 plates together
+- [ ] Automatic addition of 1x2 bricks to connect the 32x32 plates together

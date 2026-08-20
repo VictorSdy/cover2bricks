@@ -1,0 +1,22 @@
+# Cover2Bricks — Docker ignore
+frontend/node_modules/
+frontend/dist/
+backend/venv/
+backend/__pycache__/
+backend/.venv/
+backend/env/
+.git/
+*.pyc
+__pycache__/
+.DS_Store
+*.tmp
+*.bak
+*.swp
+*~
+.vscode/
+.idea/
+frontend/.env*
+*.local
+downloads/
+output/
+temp/

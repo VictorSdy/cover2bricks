@@ -3,27 +3,50 @@
 
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import Response, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from typing import Optional
 from PIL import Image
 import io
-import csv 
+import csv
+import os
+from pathlib import Path
 from utils import image_to_brick_matrix, map_to_palette, expand_mosaic, pil_to_bytes
 from palette import get_rgb_palette, get_palette_metadata
 
 app = FastAPI(title="LEGO Vinyl Cover API")
 
 # Square plate size in bricks
-DEFAULT_BRICKS = 32  # inchangé mais on va l'utiliser différemment
+DEFAULT_BRICKS = 32
 
 # CORS config for development
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ── Serve built frontend as static files ──────────────────────────────
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+if FRONTEND_DIST.is_dir():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+
+    @app.get("/{full_path:path}")
+    async def serve_frontend(full_path: str):
+        # Pass through API routes normally
+        if full_path.startswith("convert") or full_path.startswith("openapi") or full_path.startswith("docs") or full_path.startswith("redoc"):
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        index = FRONTEND_DIST / "index.html"
+        if index.exists():
+            return Response(content=index.read_bytes(), media_type="text/html")
+        return JSONResponse(status_code=404, content={"detail": "Not found"})
+else:
+    print("[INFO] Frontend dist/ not found — run `npm run build` in frontend/")
+    print("[INFO] API available at http://localhost:8000 only")
 
 
 @app.post("/convert")
