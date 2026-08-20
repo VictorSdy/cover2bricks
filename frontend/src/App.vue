@@ -16,7 +16,6 @@ let cropper: Cropper | null = null
 const backendUrl = ''
 
 const bricksPerSide = ref(32)
-const cellSize = ref(24)
 
 const resultPngUrl = ref<string | null>(null)
 const pdfBlobUrl = ref<string | null>(null)
@@ -37,7 +36,7 @@ const updatePreview = debounce(async () => {
   const form = new FormData()
   form.append('file', blob, 'cropped.png')
   form.append('bricks', String(bricksPerSide.value))
-  form.append('cell_size', String(cellSize.value))
+  form.append('cell_size', '24')
 
   loading.value = true
   try {
@@ -98,7 +97,7 @@ async function submitForPng() {
   const form = new FormData()
   form.append('file', blob, 'cropped.png')
   form.append('bricks', String(bricksPerSide.value))
-  form.append('cell_size', String(cellSize.value))
+  form.append('cell_size', '24')
 
   const resp = await fetch(`${backendUrl}/convert/png`, { method: 'POST', body: form })
   if (!resp.ok) {
@@ -211,10 +210,6 @@ async function requestPdfWithCsv() {
                 <option value="32">32 × 32 (1 baseplate)</option>
                 <option value="64">64 × 64 (4 baseplates)</option>
               </select>
-            </div>
-            <div class="control-group">
-              <label>🔍 Cell size (px)</label>
-              <input type="number" v-model.number="cellSize" min="4" max="64" />
             </div>
           </div>
         </div>
