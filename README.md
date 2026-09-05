@@ -89,7 +89,3 @@ The PDF file can be downloaded on its own or in a zip file with the parts list f
 - Python 3.8+
 - Node.js 16+
 - npm
-
-## TODO
-
-- [ ] Automatic addition of 1x2 bricks to connect the 32x32 plates together

@@ -11,7 +11,7 @@ import io
 import csv
 import os
 from pathlib import Path
-from utils import image_to_brick_matrix, map_to_palette, expand_mosaic, pil_to_bytes
+from utils import image_to_brick_matrix, map_to_palette, expand_mosaic, pil_to_bytes, add_connecting_bricks
 from palette import get_rgb_palette, get_palette_metadata
 
 app = FastAPI(title="LEGO Vinyl Cover API")
@@ -87,6 +87,16 @@ async def convert(
     palette_map = {tuple(rgb): idx for idx, rgb in enumerate(palette_rgb)}
     h,w,_ = mapped.shape
     matrix_indices = [[int(palette_map[tuple(mapped[y,x])]) for x in range(w)] for y in range(h)]
+
+    # Add base plate(s) and connecting bricks to counts
+    base_plate = {
+        "code": 6061048,
+        "name": "Base Plate 32 x 32",
+        "count": 4 if bricks == 64 else 1,
+        "rgb": (128, 128, 128)
+    }
+    counts.append(base_plate)
+    add_connecting_bricks(counts, bricks)
 
     metadata = get_palette_metadata()
     return JSONResponse(
@@ -187,6 +197,7 @@ async def convert_pdf(
     # Filter counts to non-zero entries only
     counts_non_zero = [e for e in counts if int(e.get("count", 0)) > 0]
     counts_non_zero.append(base_plate)
+    add_connecting_bricks(counts_non_zero, bricks)
 
     # Brick counts table (only non-zero)
     c.setFont("Helvetica", 10)
@@ -207,7 +218,7 @@ async def convert_pdf(
                 c.setFillColor(colors.Color(rgb[0]/255, rgb[1]/255, rgb[2]/255))
             except:
                 c.setFillColor(colors.black)
-            c.rect(20*mm, y - 3*mm, 4*mm, 4*mm, fill=1, stroke=0)
+            c.rect(20*mm, y - 1*mm, 4*mm, 4*mm, fill=1, stroke=0)
             c.setFillColor(colors.black)
             c.drawString(26*mm, y, f"{code} - {name}: {cnt}")
             y -= 6*mm
@@ -321,6 +332,7 @@ async def export_brick_list_csv(
     # Filtrer les counts non-zero et ajouter la base plate
     counts_non_zero = [e for e in counts if int(e.get("count", 0)) > 0]
     counts_non_zero.append(base_plate)
+    add_connecting_bricks(counts_non_zero, bricks)
 
     # Générer le CSV
     out = io.StringIO()

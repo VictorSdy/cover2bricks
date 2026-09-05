@@ -188,3 +188,95 @@ class TestCropAccuracy:
         red = sum(c["count"] for c in counts if c["rgb"][0] > 120 and c["rgb"][1] < 50 and c["rgb"][2] < 50)
         blue = sum(c["count"] for c in counts if c["rgb"][2] > 120 and c["rgb"][0] < 60 and c["rgb"][1] < 110)
         assert red > blue, f"Rouge={red} Bleu={blue}"
+
+
+class TestConnectingBricks:
+    def test_32_no_connectors(self):
+        """T-16: 32×32 → pas de briques de connexion"""
+        from utils import compute_connecting_bricks
+        assert compute_connecting_bricks(32) == []
+
+    def test_64_returns_64_bricks(self):
+        """T-17: 64×64 → 64 briques 1×2"""
+        from utils import compute_connecting_bricks
+        result = compute_connecting_bricks(64)
+        assert len(result) == 1
+        entry = result[0]
+        assert entry["code"] == 3004
+        assert entry["count"] == 64
+        assert "1 x 2" in entry["name"]
+
+    def test_other_sizes_empty(self):
+        """T-18: autres tailles → pas de briques de connexion"""
+        from utils import compute_connecting_bricks
+        assert compute_connecting_bricks(16) == []
+        assert compute_connecting_bricks(48) == []
+        assert compute_connecting_bricks(128) == []
+
+    def test_add_connectors_to_counts(self):
+        """T-19: add_connecting_bricks ajoute l'entrée pour 64×64"""
+        from utils import add_connecting_bricks
+        counts = [{"code": "9999", "name": "Test", "count": 5, "rgb": (255, 0, 0)}]
+        result = add_connecting_bricks(counts, 64)
+        assert len(result) == 2
+        assert result[1]["code"] == 3004
+        assert result[1]["count"] == 64
+
+    def test_add_connectors_skipped_for_32(self):
+        """T-20: add_connecting_bricks ne touche pas pour 32×32"""
+        from utils import add_connecting_bricks
+        counts = [{"code": "9999", "name": "Test", "count": 5, "rgb": (255, 0, 0)}]
+        result = add_connecting_bricks(counts, 32)
+        assert len(result) == 1  # unchanged
+
+    def test_csv_64_includes_connectors(self, client, test_image_bytes):
+        """T-21: CSV 64×64 contient les briques 1×2"""
+        resp = client.post(
+            "/convert/bricks.csv",
+            files={"file": ("test.png", test_image_bytes, "image/png")},
+            data={"bricks": "64"},
+        )
+        assert resp.status_code == 200
+        body = resp.text
+        assert "3004" in body, f"1×2 brick missing from CSV: {body}"
+        assert "64" in body, f"Count 64 missing from CSV: {body}"
+
+    def test_csv_32_no_connectors(self, client, test_image_bytes):
+        """T-22: CSV 32×32 ne contient pas les briques 1×2"""
+        resp = client.post(
+            "/convert/bricks.csv",
+            files={"file": ("test.png", test_image_bytes, "image/png")},
+            data={"bricks": "32"},
+        )
+        assert resp.status_code == 200
+        body = resp.text
+        assert "3004" not in body, f"1×2 brick should NOT appear in 32×32 CSV: {body}"
+
+    def test_convert_json_64_includes_connectors(self, client, test_image_bytes):
+        """T-23: POST /convert (JSON) pour 64×64 inclut 1×2 + base plate"""
+        resp = client.post(
+            "/convert",
+            files={"file": ("test.png", test_image_bytes, "image/png")},
+            data={"bricks": "64", "cell_size": "16"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        codes = [c["code"] for c in data["counts"]]
+        assert 3004 in codes, f"1×2 connector missing from /convert counts: {codes}"
+        assert 6061048 in codes, f"Base plate missing from /convert counts: {codes}"
+        # Find the connector entry
+        connector = next(c for c in data["counts"] if c["code"] == 3004)
+        assert connector["count"] == 64
+
+    def test_convert_json_32_no_connectors(self, client, test_image_bytes):
+        """T-24: POST /convert (JSON) pour 32×32 n'inclut PAS 1×2"""
+        resp = client.post(
+            "/convert",
+            files={"file": ("test.png", test_image_bytes, "image/png")},
+            data={"bricks": "32", "cell_size": "16"},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        codes = [c["code"] for c in data["counts"]]
+        assert 3004 not in codes, f"1×2 should NOT appear in 32×32 /convert: {codes}"
+        assert 6061048 in codes, f"Base plate should appear in 32×32 /convert: {codes}"

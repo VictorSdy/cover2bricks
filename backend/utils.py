@@ -82,3 +82,41 @@ def pil_to_bytes(img: Image.Image, fmt: str = "PNG") -> bytes:
     bio = BytesIO()
     img.save(bio, format=fmt)
     return bio.getvalue()
+
+
+def compute_connecting_bricks(bricks: int) -> List[Dict]:
+    """
+    Compute the 1x2 connecting bricks needed for multi-plate constructions.
+
+    When building at 64×64, the mosaic spans 4 base plates (32×32 each)
+    arranged in a 2×2 grid. 1×2 bricks are placed along the seams every
+    2 studs to lock the plates together.
+
+    Returns a list of dicts with keys: code, name, count, rgb.
+    Returns an empty list when bricks=32 (single base plate, no connectors).
+    """
+    if bricks != 64:
+        return []
+
+    # 4 base plates in 2×2 → vertical seam + horizontal seam, each 64 studs
+    # 1x2 bricks placed every 2 studs along each seam
+    connectors_per_seam = 64 // 2  # = 32
+    total = connectors_per_seam * 2  # vertical + horizontal
+
+    return [{
+        "code": 3004,                           # Design ID: Brick 1 x 2
+        "name": "Brick 1 x 2 (Connector)",
+        "count": total,
+        "rgb": (89, 89, 89),                    # Dark Bluish Gray — neutral structural color
+    }]
+
+
+def add_connecting_bricks(counts: List[Dict], bricks: int) -> List[Dict]:
+    """
+    Append connecting bricks to a non-zero counts list, then return it.
+    Mutates the list in-place for caller convenience.
+    """
+    connectors = compute_connecting_bricks(bricks)
+    if connectors:
+        counts.extend(connectors)
+    return counts
