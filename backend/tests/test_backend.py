@@ -280,3 +280,50 @@ class TestConnectingBricks:
         codes = [c["code"] for c in data["counts"]]
         assert 3004 not in codes, f"1×2 should NOT appear in 32×32 /convert: {codes}"
         assert 6061048 in codes, f"Base plate should appear in 32×32 /convert: {codes}"
+
+    def test_pdf_lang_en_default(self, client, test_image_bytes):
+        """T-25: PDF avec lang=en (défaut) → application/pdf"""
+        resp = client.post(
+            "/convert/pdf",
+            files={"file": ("test.png", test_image_bytes, "image/png")},
+            data={"bricks": "32", "cell_size_mm": "7.0"},
+        )
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("application/pdf")
+        assert resp.content.startswith(b"%PDF-")
+
+    def test_pdf_lang_fr(self, client, test_image_bytes):
+        """T-26: PDF avec lang=fr → application/pdf, même nb de pages que EN"""
+        resp_en = client.post(
+            "/convert/pdf",
+            files={"file": ("test.png", test_image_bytes, "image/png")},
+            data={"bricks": "32", "cell_size_mm": "7.0"},
+        )
+        resp = client.post(
+            "/convert/pdf",
+            files={"file": ("test.png", test_image_bytes, "image/png")},
+            data={"bricks": "32", "cell_size_mm": "7.0", "lang": "fr"},
+        )
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("application/pdf")
+        assert resp.content.startswith(b"%PDF-")
+        # Same number of pages as EN version
+        pages_en = resp_en.content.decode("latin-1", errors="replace").count("/Type /Page") - 1
+        pages_fr = resp.content.decode("latin-1", errors="replace").count("/Type /Page") - 1
+        assert pages_en == pages_fr, f"FR pages ({pages_fr}) ≠ EN pages ({pages_en})"
+
+    def test_pdf_64x64_multi_page(self, client, test_image_bytes):
+        """T-27: PDF 64×64 fait plus de 3 pages (titre + prep + 4 quadrants)"""
+        resp = client.post(
+            "/convert/pdf",
+            files={"file": ("test.png", test_image_bytes, "image/png")},
+            data={"bricks": "64", "cell_size_mm": "7.0", "lang": "en"},
+        )
+        assert resp.status_code == 200
+        assert resp.content.startswith(b"%PDF-")
+        # Count pages: PDF has %%EOF marker per section, but simpler —
+        # just check total size > 2× the 32× version (rough page count signal)
+        # Or count "Page " occurrences as a heuristic
+        body = resp.content.decode("latin-1", errors="replace")
+        pages = body.count("/Type /Page") - body.count("/Type /Pages")
+        assert pages >= 5, f"Expected 5+ pages for 64×64 PDF, got {pages}"
