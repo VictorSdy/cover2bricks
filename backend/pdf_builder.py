@@ -244,7 +244,7 @@ class PDFBuilder:
             pass  # fallback: skip thumbnail on some backends
 
         # ── Tips ─────────────────────────────────────────────────────
-        y = max(y - disp_h, y - 75 * mm) if self.bricks == 64 else y + 10 * mm
+        y = y if self.bricks == 32 else max(y - disp_h, y - 75 * mm)
         y = self._ensure_space(60 * mm, y)
 
         c.setFont("Helvetica-Bold", 14)
@@ -496,4 +496,4 @@ class PDFBuilder:
         for i in range(0, local_bricks, label_span):
             row_num = global_y_offset + i + 1
             ry = start_y - i * cell_pt - (label_span * cell_pt) / 2
-            c.drawRightString(start_x - 3.5 * mm, ry - 0.5 * mm, str(row_num))
+            c.drawRightString(start_x - 3.5 * mm, ry + 0.6 * mm, str(row_num))
