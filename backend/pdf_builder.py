@@ -167,6 +167,7 @@ class PDFBuilder:
 
         # Header
         header_y = self.ph - self.HEADER_Y_OFFSET
+        self.c.setFillColor(rl_colors.Color(0, 0, 0))
         self.c.drawString(self.MARGIN, header_y, self.t["header"])
         self.c.drawRightString(
             self.pw - self.MARGIN, header_y, self._draw_date
@@ -180,7 +181,7 @@ class PDFBuilder:
 
         # Footer
         self.c.setFont("Helvetica", 7)
-        self.c.setFillColor(rl_colors.Color(0.6, 0.6, 0.6))
+        self.c.setFillColor(rl_colors.Color(0, 0, 0))
         self.c.drawCentredString(
             self.pw / 2, self.FOOTER_Y_OFFSET,
             self.t["page_fmt"].format(n=self.page_number),
@@ -205,7 +206,7 @@ class PDFBuilder:
 
         # ── Title ────────────────────────────────────────────────────
         c.setFont("Helvetica-Bold", 22)
-        c.setFillColor(rl_colors.Color(0.9, 0.9, 0.9))
+        c.setFillColor(rl_colors.Color(0, 0, 0))
         c.drawString(x, y, self.t["title"])
         y -= 12 * mm
 
@@ -213,7 +214,7 @@ class PDFBuilder:
         cm_txt = self.t["cm_64"] if self.bricks == 64 else self.t["cm_32"]
         size_str = self.t["bricks_val"].format(bricks=self.bricks, cm=cm_txt)
         c.setFont("Helvetica", 11)
-        c.setFillColor(rl_colors.Color(0.7, 0.7, 0.7))
+        c.setFillColor(rl_colors.Color(0, 0, 0))
         c.drawString(x, y, f"{self.t['size_label']}: {size_str}")
         y -= 6 * mm
         c.drawString(x, y, f"{self.t['date_label']}: {self._draw_date}")
@@ -247,7 +248,7 @@ class PDFBuilder:
         y = self._ensure_space(60 * mm, y)
 
         c.setFont("Helvetica-Bold", 14)
-        c.setFillColor(rl_colors.Color(0.9, 0.9, 0.9))
+        c.setFillColor(rl_colors.Color(0, 0, 0))
         c.drawString(x, y, self.t["tips_heading"])
         y -= 8 * mm
 
@@ -262,13 +263,13 @@ class PDFBuilder:
         tips.append(self.t["tip_5"])
 
         c.setFont("Helvetica", 10)
-        c.setFillColor(rl_colors.Color(0.8, 0.8, 0.8))
+        c.setFillColor(rl_colors.Color(0, 0, 0))
         for tip in tips:
             y = self._ensure_space(8 * mm, y)
             # Draw bullet point
             c.setFillColor(rl_colors.Color(0.227, 0.0, 0.043))  # LEGO red
             c.circle(x + 2 * mm, y + 1.5 * mm, 1.2 * mm, fill=1, stroke=0)
-            c.setFillColor(rl_colors.Color(0.8, 0.8, 0.8))
+            c.setFillColor(rl_colors.Color(0, 0, 0))
             c.drawString(x + 6 * mm, y, f"  {tip}")
             y -= 7 * mm
 
@@ -284,12 +285,12 @@ class PDFBuilder:
 
         # ── Heading ───────────────────────────────────────────────────
         c.setFont("Helvetica-Bold", 16)
-        c.setFillColor(rl_colors.Color(0.9, 0.9, 0.9))
+        c.setFillColor(rl_colors.Color(0, 0, 0))
         c.drawString(x, y, self.t["prep_heading"])
         y -= 7 * mm
 
         c.setFont("Helvetica", 10)
-        c.setFillColor(rl_colors.Color(0.7, 0.7, 0.7))
+        c.setFillColor(rl_colors.Color(0, 0, 0))
         c.drawString(x, y, self.t["prep_sub"])
         y -= 10 * mm
 
@@ -311,7 +312,7 @@ class PDFBuilder:
 
         def draw_table_header(y_pos):
             c.setFont("Helvetica-Bold", 9)
-            c.setFillColor(rl_colors.Color(0.6, 0.6, 0.6))
+            c.setFillColor(rl_colors.Color(0, 0, 0))
             c.drawString(col_x["check"], y_pos, self.t["col_check"])
             c.drawString(col_x["code"], y_pos, self.t["col_code"])
             c.drawString(col_x["name"], y_pos, self.t["col_name"])
@@ -365,7 +366,7 @@ class PDFBuilder:
 
             # Text
             c.setFont("Helvetica", 8)
-            c.setFillColor(rl_colors.Color(0.85, 0.85, 0.85))
+            c.setFillColor(rl_colors.Color(0, 0, 0))
             c.drawString(col_x["code"], y_centre, code)
             c.drawString(col_x["name"], y_centre, name)
             c.drawRightString(
@@ -433,7 +434,7 @@ class PDFBuilder:
 
         # ── Title ────────────────────────────────────────────────────
         c.setFont("Helvetica-Bold", 12)
-        c.setFillColor(rl_colors.Color(0.9, 0.9, 0.9))
+        c.setFillColor(rl_colors.Color(0, 0, 0))
         c.drawString(x, y, title)
         y -= 8 * mm
 
@@ -480,7 +481,7 @@ class PDFBuilder:
 
         # ── Coordinate labels every 4 bricks ─────────────────────────
         c.setFont("Helvetica", 5)
-        c.setFillColor(rl_colors.Color(0.55, 0.55, 0.55))
+        c.setFillColor(rl_colors.Color(0, 0, 0))
         label_span = 4
 
         # Bottom labels (columns: A, E, I, M, …)
@@ -488,11 +489,11 @@ class PDFBuilder:
             col_idx = global_x_offset + i
             letter = _col_letter(col_idx)
             cx = start_x + i * cell_pt + (label_span * cell_pt) / 2
-            cy = start_y - local_bricks * cell_pt - 3 * mm
+            cy = start_y - local_bricks * cell_pt - 3.5 * mm
             c.drawCentredString(cx, cy, letter)
 
         # Left labels (rows: 1, 5, 9, 13, …)
         for i in range(0, local_bricks, label_span):
             row_num = global_y_offset + i + 1
             ry = start_y - i * cell_pt - (label_span * cell_pt) / 2
-            c.drawRightString(start_x - 3 * mm, ry - 1 * mm, str(row_num))
+            c.drawRightString(start_x - 3.5 * mm, ry - 0.5 * mm, str(row_num))
