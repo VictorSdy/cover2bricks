@@ -1,33 +1,17 @@
 #!/usr/bin/env bash
-# Cover2Bricks — Dev mode (hot-reload)
-# Starts backend with --reload for development
+# Development mode with hot reload: backend on :8000, frontend on :5173.
+# If the Docker version already uses port 8000: BACKEND_PORT=8001 bash backend/dev.sh
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+export BACKEND_PORT="${BACKEND_PORT:-8000}"
 
-PROJECT_DIR="$HOME/dev/python/cover2bricks"
-cd "$PROJECT_DIR"
+[ -d venv ] || python3 -m venv venv
+venv/bin/pip install -q -r requirements-dev.txt
+[ -d ../frontend/node_modules ] || (cd ../frontend && npm ci)
 
-if [ ! -d "backend/venv" ]; then
-    echo "Premier lancement — déploiement en cours..."
-    bash deploy.sh
-    echo ""
-fi
+trap 'kill $(jobs -p) 2>/dev/null' EXIT
+venv/bin/python -m uvicorn main:app --reload --host 127.0.0.1 --port "$BACKEND_PORT" &
+(cd ../frontend && exec npx vite --port 5173) &
 
-source backend/venv/bin/activate
-cd backend
-
-echo "╔══════════════════════════════════════════════╗"
-echo "║   Cover2Bricks — DEV MODE                     ║"
-echo "║   Backend  : http://localhost:8000             ║"
-echo "║   Frontend : http://localhost:5173 (vite)      ║"
-echo "║   Ctrl+C pour arrêter                        ║"
-echo "╚══════════════════════════════════════════════╝"
-
-# Start uvicorn with reload
-python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000 &
-
-# Start vite dev server with proxy to backend
-cd "$PROJECT_DIR/frontend"
-npx vite --port 5173 &
-
-# Wait for either to exit
-wait
+# Stop both as soon as one exits
+wait -n

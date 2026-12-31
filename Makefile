@@ -1,34 +1,20 @@
-# Cover2Bricks — Makefile
-# Docker-based commands
+.PHONY: run stop logs dev test clean
 
-.PHONY: build run stop logs dev clean restart
-
-build:            ## Build the Docker image
-	docker compose build
-
-run:              ## Deploy and start the app (handles port conflicts)
+run:    ## Build and start the app
 	bash deploy.sh
 
-stop:             ## Stop the app
+stop:   ## Stop the app
 	docker compose down
 
-restart:          ## Full restart (clean + deploy)
-	docker compose down 2>/dev/null || true
-	bash deploy.sh
-
-logs:             ## Tail container logs
+logs:   ## Follow the logs
 	docker compose logs -f
 
-quick:            ## Quick start (assumes port 8000 is free)
-	docker compose up -d
-	@echo "→ http://localhost:8000"
+dev:    ## Hot-reload mode (needs Node.js and Python)
+	bash backend/dev.sh
 
-dev:              ## Dev mode: hot-reload frontend (requires local Node + venv)
-	@echo "Backend: http://localhost:8000 | Frontend: http://localhost:5173"
-	@echo "Requires Node.js and Python venv — run 'bash backend/dev.sh'"
+test:   ## Backend tests (run `make dev` once first to create the venv)
+	cd backend && venv/bin/python -m pytest -q
 
-clean:            ## Remove all build artifacts
-	docker compose down --rmi all -v 2>/dev/null || true
-	docker system prune -f 2>/dev/null || true
+clean:  ## Remove this project's image and build files
+	docker compose down --rmi local
 	rm -rf frontend/node_modules frontend/dist backend/venv
-	@echo "✓ Cleaned up"

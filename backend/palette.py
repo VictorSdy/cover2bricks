@@ -1,35 +1,38 @@
-# palette.py
-# English comments: Load LEGO color palette from colors.csv (value, children, rgb)
+"""LEGO colour palette, loaded from colorspalette.csv.
 
-import pandas as pd
+Columns: value (element id of the 1x1 plate), children (LEGO colour name),
+rgb (#RRGGBB), plate_1x2 (element id of the 1x2 plate in the same colour).
+"""
+
+import csv
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
+from typing import Tuple
 
 CSV_PATH = Path(__file__).parent / "colorspalette.csv"
 
-def load_palette():
-    """Load LEGO colors from CSV (columns: value, children, rgb)."""
-    df = pd.read_csv(CSV_PATH, sep=",") 
-    # Normalize column names (strip spaces, lowercase)
-    df.columns = [c.strip().lower() for c in df.columns]
-    # Convert hex string (#RRGGBB) to RGB tuple
-    df["rgb_tuple"] = df["rgb"].apply(
-        lambda h: tuple(int(h.lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
-    )
-    return df
+RGB = Tuple[int, int, int]
 
-def get_rgb_palette():
-    """Return list of RGB tuples [(r,g,b), ...] for all colors."""
-    df = load_palette()
-    return df["rgb_tuple"].tolist()
 
-def get_palette_metadata():
-    """Return list of dicts with color metadata (value, name, rgb)."""
-    df = load_palette()
-    return [
-        {
-            "code": int(row["value"]),
-            "name": row["children"],
-            "rgb": row["rgb_tuple"]
-        }
-        for _, row in df.iterrows()
-    ]
+@dataclass(frozen=True)
+class LegoColor:
+    name: str
+    rgb: RGB
+    plate_1x1: int
+    plate_1x2: int
+
+
+@lru_cache(maxsize=1)
+def load_palette() -> Tuple[LegoColor, ...]:
+    # utf-8-sig: tolerate the BOM that spreadsheet editors add
+    with open(CSV_PATH, newline="", encoding="utf-8-sig") as f:
+        return tuple(
+            LegoColor(
+                name=row["children"].strip(),
+                rgb=tuple(bytes.fromhex(row["rgb"].strip().lstrip("#"))),
+                plate_1x1=int(row["value"]),
+                plate_1x2=int(row["plate_1x2"]),
+            )
+            for row in csv.DictReader(f)
+        )

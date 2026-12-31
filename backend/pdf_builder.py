@@ -1,499 +1,332 @@
-"""
-PDF builder for Cover2Bricks — bilingual (EN/FR) LEGO build instructions.
-Generates professional A4 multi-page PDFs covering all 5 axes:
-  1. Per-plate grid pages for 64×64 (4 quadrants)
-  2. Coordinate system (A..AF cols × 1..32 rows)
-  3. Preparation checklist with checkboxes
-  4. Header/footer/page numbers
-  5. Building tips
+"""Bilingual (EN/FR) A4 build plan.
+
+1. Cover: picture of the result, key figures, tips
+2. Parts list with checkboxes; each colour gets the number used in the grids
+3. One numbered grid per baseplate, with the colours it needs
+4. 64x64 only: assembly page locating the 1x2 plates that join the baseplates
 """
 
 import io
-from typing import List, Dict, Optional
+from collections import Counter
 from datetime import date
 
+from reportlab.lib.colors import Color, black, white
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
-from reportlab.lib import colors as rl_colors
 
-# ── Translations ────────────────────────────────────────────────────────
+from mosaic import PLATE, STUD_CM, Mosaic, parts_list, render_preview
+from palette import load_palette
 
 TEXTS = {
     "en": {
-        "title": "Cover2Bricks — LEGO Mosaic Build Instructions",
-        "size_label": "Size",
-        "bricks_val": "{bricks}x{bricks} bricks  {cm}",
-        "cm_32": "(~25×25 cm)",
-        "cm_64": "(~50×50 cm)",
-        "date_label": "Generated",
-        "tips_heading": "Building Tips",
-        "tip_1": "Work on a flat, stable surface.",
-        "tip_2_32": "Start from the bottom-left corner and build row by row.",
-        "tip_2_64": "Start with Plate A (top-left) and build each plate from bottom to top.",
-        "tip_3_64": "Connect the 4 plates using the 1×2 bricks along the seams.",
-        "tip_4": "Check off each colour in the preparation list as you go.",
-        "tip_5": "Take your time — double-check each brick before placing it.",
-        "prep_heading": "Preparation Checklist",
-        "prep_sub": "Sort bricks by colour. Tick the box when ready.",
-        "col_qty": "Qty",
-        "col_code": "Code",
-        "col_name": "Name",
-        "col_check": "✓",
-        "plate_title": "Plate {label} (rows 1–{n}, cols A–{letter})",
-        "plate_a": "A (top-left)",
-        "plate_b": "B (top-right)",
-        "plate_c": "C (bottom-left)",
-        "plate_d": "D (bottom-right)",
-        "full_grid_title": "Build Grid — {n}×{n}",
-        "header": "Cover2Bricks · LEGO Mosaic",
-        "page_fmt": "Page {n}",
-        "base_plate_name": "Base Plate 32×32",
+        "title": "LEGO mosaic build plan",
+        "size": "Size: {n} x {n} studs, about {cm} x {cm} cm",
+        "totals": "{pieces} pieces in {colors} colours, on {plates} baseplate(s)",
+        "tips": "Building tips",
+        "tip_sort": "Sort the pieces by colour and write each colour's number on its pile.",
+        "tip_flat": "Work on a flat surface, with row 1 at the top.",
+        "tip_rows": "Follow the grid row by row: the number in a cell is the colour to place.",
+        "tip_64": "Build the 4 plates separately, leaving the red-framed cells empty.",
+        "tip_join": "Then join the plates with the 1x2 plates, as shown on the last page.",
+        "tip_back": "To hang the mosaic, fix it to a rigid backing board.",
+        "parts": "Parts list",
+        "parts_sub": "Tick each line once the pieces are sorted. No. is the number used in the grids.",
+        "no": "No.", "code": "Element", "part": "Part", "color": "Colour", "qty": "Qty",
+        "plate_1x1": "Plate 1x1", "plate_1x2": "Plate 1x2", "baseplate": "Baseplate 32x32",
+        "grid": "Build grid", "plate": "Plate {p}",
+        "positions": ["top left", "top right", "bottom left", "bottom right"],
+        "range": "columns {c0} to {c1}, rows {r0} to {r1}",
+        "legend": "1x1 plates for this grid",
+        "empty": "Red frame: leave empty for now, a 1x2 plate goes here when joining the plates.",
+        "assembly": "Joining the 4 plates",
+        "assembly_sub": "Lay the plates edge to edge, then press a 1x2 plate across the seam at each red mark.",
+        "page": "Page {i} / {n}",
+        "date": "%Y-%m-%d",
+        "decimal": ".",
     },
     "fr": {
-        "title": "Cover2Bricks — Instructions de construction LEGO",
-        "size_label": "Taille",
-        "bricks_val": "{bricks}×{bricks} briques  {cm}",
-        "cm_32": "(~25×25 cm)",
-        "cm_64": "(~50×50 cm)",
-        "date_label": "Généré le",
-        "tips_heading": "Conseils de construction",
-        "tip_1": "Travaillez sur une surface plane et stable.",
-        "tip_2_32": "Commencez par le coin inférieur gauche et construisez rangée par rangée.",
-        "tip_2_64": "Commencez par la plaque A (en haut à gauche) et construisez chaque plaque de bas en haut.",
-        "tip_3_64": "Reliez les 4 plaques avec les briques 1×2 le long des jonctions.",
-        "tip_4": "Cochez chaque couleur dans la liste de préparation au fur et à mesure.",
-        "tip_5": "Prenez votre temps — vérifiez chaque brique avant de la placer.",
-        "prep_heading": "Liste de préparation",
-        "prep_sub": "Triez les briques par couleur. Cochez quand prêt.",
-        "col_qty": "Qté",
-        "col_code": "Code",
-        "col_name": "Nom",
-        "col_check": "✓",
-        "plate_title": "Plaque {label} (lignes 1–{n}, colonnes A–{lettre})",
-        "plate_a": "A (haut-gauche)",
-        "plate_b": "B (haut-droite)",
-        "plate_c": "C (bas-gauche)",
-        "plate_d": "D (bas-droite)",
-        "full_grid_title": "Grille de construction — {n}×{n}",
-        "header": "Cover2Bricks · Mosaïque LEGO",
-        "page_fmt": "Page {n}",
-        "base_plate_name": "Plaque de base 32×32",
+        "title": "Plan de montage de la mosaïque LEGO",
+        "size": "Taille : {n} x {n} tenons, environ {cm} x {cm} cm",
+        "totals": "{pieces} pièces en {colors} couleurs, sur {plates} plaque(s) de base",
+        "tips": "Conseils de montage",
+        "tip_sort": "Triez les pièces par couleur et notez le numéro de chaque couleur sur son tas.",
+        "tip_flat": "Travaillez sur une surface plane, la ligne 1 en haut.",
+        "tip_rows": "Suivez la grille ligne par ligne : le numéro d'une case est la couleur à poser.",
+        "tip_64": "Montez les 4 plaques séparément, en laissant vides les cases encadrées en rouge.",
+        "tip_join": "Reliez ensuite les plaques avec les pièces 1x2, comme indiqué en dernière page.",
+        "tip_back": "Pour accrocher la mosaïque, fixez-la sur un support rigide.",
+        "parts": "Liste des pièces",
+        "parts_sub": "Cochez chaque ligne une fois les pièces triées. Le n° est celui utilisé dans les grilles.",
+        "no": "N°", "code": "Élément", "part": "Pièce", "color": "Couleur", "qty": "Qté",
+        "plate_1x1": "Plaque 1x1", "plate_1x2": "Plaque 1x2", "baseplate": "Plaque de base 32x32",
+        "grid": "Grille de montage", "plate": "Plaque {p}",
+        "positions": ["en haut à gauche", "en haut à droite", "en bas à gauche", "en bas à droite"],
+        "range": "colonnes {c0} à {c1}, lignes {r0} à {r1}",
+        "legend": "Plaques 1x1 pour cette grille",
+        "empty": "Cadre rouge : laissez vide pour l'instant, une pièce 1x2 s'y pose à l'assemblage.",
+        "assembly": "Assemblage des 4 plaques",
+        "assembly_sub": "Posez les plaques bord à bord, puis pressez une pièce 1x2 à cheval sur chaque repère rouge.",
+        "page": "Page {i} / {n}",
+        "date": "%d/%m/%Y",
+        "decimal": ",",
     },
 }
 
-# ── Helper ──────────────────────────────────────────────────────────────
+GREY = Color(0.45, 0.45, 0.45)
+LINE = Color(0.75, 0.75, 0.75)
+RED = Color(0.89, 0, 0.04)
 
-def _col_letter(n: int) -> str:
-    """0→A, 1→B, …, 25→Z, 26→AA, 27→AB, …"""
+
+def col_letter(n: int) -> str:
+    """0 -> A, 25 -> Z, 26 -> AA (spreadsheet style)."""
     result = ""
-    while True:
-        result = chr(ord("A") + n % 26) + result
-        n = n // 26 - 1
-        if n < 0:
-            break
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        result = chr(ord("A") + r) + result
     return result
 
 
-# ── Builder ────────────────────────────────────────────────────────────
+def cell_name(cell) -> str:
+    row, col = cell
+    return f"{col_letter(col)}{row + 1}"
+
 
 class PDFBuilder:
-    """Generate a bilingual multi-page LEGO build instruction PDF."""
+    MARGIN = 16 * mm
+    TOP = A4[1] - 24 * mm
+    BOTTOM = 18 * mm
 
-    MARGIN = 20 * mm
-    MARGIN_BOTTOM = 25 * mm
-    HEADER_Y_OFFSET = 15 * mm
-    FOOTER_Y_OFFSET = 10 * mm
-
-    def __init__(
-        self,
-        mapped,
-        counts: List[Dict],
-        bricks: int,
-        cell_size_mm: float = 7.0,
-        lang: str = "en",
-    ):
-        """
-        Args:
-            mapped: numpy array (bricks x bricks x 3) of RGB values.
-            counts: list of dicts with keys code, name, count, rgb.
-            bricks: 32 or 64.
-            cell_size_mm: desired cell size in mm (auto-scaled to fit page).
-            lang: 'en' or 'fr'.
-        """
-        self.mapped = mapped
-        self.counts = [c for c in counts if int(c.get("count", 0)) > 0]
-        self.bricks = bricks
-        self.cell_size_mm = cell_size_mm
-        self.lang = lang
-
+    def __init__(self, mosaic: Mosaic, lang: str = "en"):
+        self.mosaic = mosaic
         self.t = TEXTS[lang]
-        self.page_number = 0
-        self.total_pages_estimate = 1 + 1 + (4 if bricks == 64 else 1)  # title+prep+grids
-        self.buffer = io.BytesIO()
-        self.c = canvas.Canvas(self.buffer, pagesize=A4)
-        self.pw, self.ph = A4  # page width, page height
-        self._draw_date = date.today().strftime(
-            "%Y-%m-%d" if lang == "en" else "%d/%m/%Y"
-        )
-
-    # ═══════════════════════════════════════════════════════════════════
-    # Public API
-    # ═══════════════════════════════════════════════════════════════════
+        self.parts = parts_list(mosaic)
+        self.palette = load_palette()
+        # Number colours from 1, most used first
+        usage = Counter(mosaic.indices.ravel().tolist())
+        self.number = {i: k for k, (i, _) in enumerate(usage.most_common(), start=1)}
+        self.bridged = {cell for pair in mosaic.connectors for cell in pair}
+        self.w, self.h = A4
 
     def build(self) -> bytes:
-        """Generate the full PDF and return bytes."""
-        self._title_and_tips_page()
-        self._preparation_page()
+        # The first pass only counts pages, for the "Page x / y" footer
+        self.total_pages = 0
+        self._render()
+        self.total_pages = self.page
+        return self._render()
+
+    def _render(self) -> bytes:
+        buf = io.BytesIO()
+        self.c = canvas.Canvas(buf, pagesize=A4)
+        self.c.setTitle(f"Cover2Bricks - {self.t['title']}")
+        self.page = 0
+        self._cover_page()
+        self._parts_pages()
         self._grid_pages()
+        if self.mosaic.connectors:
+            self._assembly_page()
         self.c.save()
-        self.buffer.seek(0)
-        return self.buffer.getvalue()
+        return buf.getvalue()
 
-    # ═══════════════════════════════════════════════════════════════════
-    # Page helpers
-    # ═══════════════════════════════════════════════════════════════════
+    # ── Drawing helpers ──────────────────────────────────────────────
 
-    def _new_page(self):
-        """End current page and start a new one, drawing header/footer."""
-        self.c.showPage()
-        self._begin_page()
-
-    def _begin_page(self):
-        """Set up header and footer for a new page."""
-        self.page_number += 1
-        self.c.setFont("Helvetica", 7)
-        self.c.setFillColor(rl_colors.Color(0.5, 0.5, 0.5))
-
-        # Header
-        header_y = self.ph - self.HEADER_Y_OFFSET
-        self.c.setFillColor(rl_colors.Color(0, 0, 0))
-        self.c.drawString(self.MARGIN, header_y, self.t["header"])
-        self.c.drawRightString(
-            self.pw - self.MARGIN, header_y, self._draw_date
-        )
-        # Header line
-        self.c.setStrokeColor(rl_colors.Color(0.8, 0.8, 0.8))
-        self.c.line(
-            self.MARGIN, header_y - 2 * mm,
-            self.pw - self.MARGIN, header_y - 2 * mm,
-        )
-
-        # Footer
-        self.c.setFont("Helvetica", 7)
-        self.c.setFillColor(rl_colors.Color(0, 0, 0))
-        self.c.drawCentredString(
-            self.pw / 2, self.FOOTER_Y_OFFSET,
-            self.t["page_fmt"].format(n=self.page_number),
-        )
-
-    def _ensure_space(self, needed: float, y: float) -> float:
-        """If ``y - needed < MARGIN_BOTTOM``, start a new page and return fresh y."""
-        if y - needed < self.MARGIN_BOTTOM:
-            self._new_page()
-            return self.ph - self.MARGIN - self.HEADER_Y_OFFSET - 4 * mm
-        return y
-
-    # ═══════════════════════════════════════════════════════════════════
-    # Page 1: Title + Tips
-    # ═══════════════════════════════════════════════════════════════════
-
-    def _title_and_tips_page(self):
-        self._begin_page()
+    def _text(self, x, y, text, size=10, bold=False, color=black, align="left"):
         c = self.c
-        x = self.MARGIN
-        y = self.ph - self.MARGIN - self.HEADER_Y_OFFSET - 6 * mm
+        c.setFont("Helvetica-Bold" if bold else "Helvetica", size)
+        c.setFillColor(color)
+        draw = {"left": c.drawString, "right": c.drawRightString, "center": c.drawCentredString}
+        draw[align](x, y, str(text))
 
-        # ── Title ────────────────────────────────────────────────────
-        c.setFont("Helvetica-Bold", 22)
-        c.setFillColor(rl_colors.Color(0, 0, 0))
-        c.drawString(x, y, self.t["title"])
-        y -= 12 * mm
+    def _start_page(self, heading: str, size=16) -> float:
+        """Begin a page and return the y position below its heading."""
+        if self.page:
+            self.c.showPage()
+        self.page += 1
+        right = self.w - self.MARGIN
+        self._text(self.MARGIN, self.h - 13 * mm, "Cover2Bricks", 8, color=GREY)
+        self._text(right, self.h - 13 * mm, date.today().strftime(self.t["date"]), 8,
+                   color=GREY, align="right")
+        self.c.setStrokeColor(LINE)
+        self.c.setLineWidth(0.5)
+        self.c.line(self.MARGIN, self.h - 15 * mm, right, self.h - 15 * mm)
+        self._text(self.w / 2, 9 * mm, self.t["page"].format(i=self.page, n=self.total_pages), 8,
+                   color=GREY, align="center")
+        self._text(self.MARGIN, self.TOP, heading, size, bold=True)
+        return self.TOP - 8 * mm
 
-        # ── Info line ────────────────────────────────────────────────
-        cm_txt = self.t["cm_64"] if self.bricks == 64 else self.t["cm_32"]
-        size_str = self.t["bricks_val"].format(bricks=self.bricks, cm=cm_txt)
-        c.setFont("Helvetica", 11)
-        c.setFillColor(rl_colors.Color(0, 0, 0))
-        c.drawString(x, y, f"{self.t['size_label']}: {size_str}")
+    def _color_cell(self, x, y, size, index, font):
+        """Coloured square with its number; (x, y) is the bottom-left corner."""
+        rgb = self.palette[index].rgb
+        self.c.setFillColor(Color(*(v / 255 for v in rgb)))
+        self.c.setStrokeColor(GREY)
+        self.c.setLineWidth(0.25)
+        self.c.rect(x, y, size, size, fill=1, stroke=1)
+        luminance = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+        self._text(x + size / 2, y + size / 2 - font * 0.35, self.number[index], font,
+                   color=black if luminance > 120 else white, align="center")
+
+    # ── Pages ────────────────────────────────────────────────────────
+
+    def _cover_page(self):
+        t, n = self.t, self.mosaic.size
+        y = self._start_page(t["title"], 20)
+        plates = (n // PLATE) ** 2
+        pieces = sum(p["count"] for p in self.parts) - plates
+        cm = f"{n * STUD_CM:.1f}".replace(".", t["decimal"])
+        self._text(self.MARGIN, y, t["size"].format(n=n, cm=cm), 11)
         y -= 6 * mm
-        c.drawString(x, y, f"{self.t['date_label']}: {self._draw_date}")
-        y -= 10 * mm
-
-        # ── Thumbnail ────────────────────────────────────────────────
-        # Generate a small inline image from the mosaic
-        from utils import expand_mosaic, pil_to_bytes
-        from PIL import Image
-
-        thumb_pil = expand_mosaic(self.mapped, cell_size=4)
-        thumb_w, thumb_h = thumb_pil.size
-        # Scale to fit ~60mm wide
-        max_w = 60 * mm
-        scale_f = min(1.0, max_w / thumb_w)
-        disp_w = thumb_w * scale_f
-        disp_h = thumb_h * scale_f
-        thumb_x = self.pw - self.MARGIN - disp_w
-
-        # Centre the thumbnail vertically next to the text area
-        thumb_y = y - disp_h + 20 * mm
-        thumb_y = max(thumb_y, self.MARGIN + 20 * mm)
-
-        try:
-            c.drawInlineImage(thumb_pil, thumb_x, thumb_y, disp_w, disp_h)
-        except Exception:
-            pass  # fallback: skip thumbnail on some backends
-
-        # ── Tips ─────────────────────────────────────────────────────
-        y = y if self.bricks == 32 else max(y - disp_h, y - 75 * mm)
-        y = self._ensure_space(60 * mm, y)
-
-        c.setFont("Helvetica-Bold", 14)
-        c.setFillColor(rl_colors.Color(0, 0, 0))
-        c.drawString(x, y, self.t["tips_heading"])
+        self._text(self.MARGIN, y,
+                   t["totals"].format(pieces=pieces, colors=len(self.number), plates=plates), 11)
         y -= 8 * mm
 
-        tips = []
-        tips.append(self.t["tip_1"])
-        if self.bricks == 64:
-            tips.append(self.t["tip_2_64"])
-            tips.append(self.t["tip_3_64"])
-        else:
-            tips.append(self.t["tip_2_32"])
-        tips.append(self.t["tip_4"])
-        tips.append(self.t["tip_5"])
+        side = 135 * mm
+        picture = ImageReader(render_preview(self.mosaic, 16))
+        self.c.drawImage(picture, (self.w - side) / 2, y - side, side, side)
+        y -= side + 13 * mm
 
-        c.setFont("Helvetica", 10)
-        c.setFillColor(rl_colors.Color(0, 0, 0))
-        for tip in tips:
-            y = self._ensure_space(8 * mm, y)
-            # Draw bullet point
-            c.setFillColor(rl_colors.Color(0.227, 0.0, 0.043))  # LEGO red
-            c.circle(x + 2 * mm, y + 1.5 * mm, 1.2 * mm, fill=1, stroke=0)
-            c.setFillColor(rl_colors.Color(0, 0, 0))
-            c.drawString(x + 6 * mm, y, f"  {tip}")
+        self._text(self.MARGIN, y, t["tips"], 13, bold=True)
+        tips = ["tip_sort", "tip_flat", "tip_rows"]
+        if self.mosaic.connectors:
+            tips += ["tip_64", "tip_join"]
+        for k, tip in enumerate(tips + ["tip_back"], start=1):
             y -= 7 * mm
+            self._text(self.MARGIN, y, f"{k}.", 10, bold=True, color=RED)
+            self._text(self.MARGIN + 6 * mm, y, t[tip], 10)
 
-    # ═══════════════════════════════════════════════════════════════════
-    # Page 2+: Preparation Checklist
-    # ═══════════════════════════════════════════════════════════════════
+    def _parts_pages(self):
+        t, x0, right = self.t, self.MARGIN, self.w - self.MARGIN
+        cols = {"no": x0 + 9 * mm, "code": x0 + 22 * mm, "part": x0 + 45 * mm, "color": x0 + 88 * mm}
 
-    def _preparation_page(self):
-        self._new_page()
-        c = self.c
-        x = self.MARGIN
-        y = self.ph - self.MARGIN - self.HEADER_Y_OFFSET - 6 * mm
+        def start():
+            y = self._start_page(t["parts"])
+            self._text(x0, y, t["parts_sub"], 9, color=GREY)
+            y -= 9 * mm
+            for key, x in cols.items():
+                self._text(x, y, t[key], 9, bold=True)
+            self._text(right, y, t["qty"], 9, bold=True, align="right")
+            self.c.setStrokeColor(GREY)
+            self.c.setLineWidth(0.5)
+            self.c.line(x0, y - 1.5 * mm, right, y - 1.5 * mm)
+            return y - 7 * mm
 
-        # ── Heading ───────────────────────────────────────────────────
-        c.setFont("Helvetica-Bold", 16)
-        c.setFillColor(rl_colors.Color(0, 0, 0))
-        c.drawString(x, y, self.t["prep_heading"])
-        y -= 7 * mm
-
-        c.setFont("Helvetica", 10)
-        c.setFillColor(rl_colors.Color(0, 0, 0))
-        c.drawString(x, y, self.t["prep_sub"])
-        y -= 10 * mm
-
-        # ── Table columns ────────────────────────────────────────────
-        col_x = {
-            "check": x,
-            "color": x + 8 * mm,
-            "code": x + 16 * mm,
-            "name": x + 36 * mm,
-            "qty": x + 90 * mm,
-        }
-        col_w = {
-            "check": 8 * mm,
-            "color": 8 * mm,
-            "code": 20 * mm,
-            "name": 50 * mm,
-            "qty": 20 * mm,
-        }
-
-        def draw_table_header(y_pos):
-            c.setFont("Helvetica-Bold", 9)
-            c.setFillColor(rl_colors.Color(0, 0, 0))
-            c.drawString(col_x["check"], y_pos, self.t["col_check"])
-            c.drawString(col_x["code"], y_pos, self.t["col_code"])
-            c.drawString(col_x["name"], y_pos, self.t["col_name"])
-            c.drawRightString(
-                col_x["qty"] + col_w["qty"], y_pos, self.t["col_qty"]
-            )
-            # Underline
-            c.setStrokeColor(rl_colors.Color(0.3, 0.3, 0.3))
-            c.line(x, y_pos - 1 * mm, x + 110 * mm, y_pos - 1 * mm)
-            return y_pos - 5 * mm
-
-        y = draw_table_header(y)
-
-        row_h = 5.5 * mm
-        for entry in self.counts:
-            y = self._ensure_space(row_h + 2 * mm, y)
-            y -= row_h
-
-            code = str(entry.get("code", ""))
-            name = str(entry.get("name", ""))
-            cnt = int(entry.get("count", 0))
-            rgb = entry.get("rgb", (128, 128, 128))
-            y_centre = y + row_h / 2 - 1 * mm
-
-            # Checkbox (empty square)
-            c.setStrokeColor(rl_colors.Color(0.5, 0.5, 0.5))
-            c.setLineWidth(0.3)
-            c.rect(
-                col_x["check"] + 1 * mm, y_centre - 2 * mm,
-                4 * mm, 4 * mm, fill=0, stroke=1,
-            )
-
-            # Color square
-            try:
-                rc = rl_colors.Color(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255)
-                c.setFillColor(rc)
-            except Exception:
-                c.setFillColor(rl_colors.Color(0.3, 0.3, 0.3))
-            c.rect(
-                col_x["color"] + 1 * mm, y_centre - 2 * mm,
-                4 * mm, 4 * mm, fill=1, stroke=0,
-            )
-
-            # Border around colour square
-            c.setStrokeColor(rl_colors.Color(0.4, 0.4, 0.4))
-            c.setLineWidth(0.2)
-            c.rect(
-                col_x["color"] + 1 * mm, y_centre - 2 * mm,
-                4 * mm, 4 * mm, fill=0, stroke=1,
-            )
-
-            # Text
-            c.setFont("Helvetica", 8)
-            c.setFillColor(rl_colors.Color(0, 0, 0))
-            c.drawString(col_x["code"], y_centre, code)
-            c.drawString(col_x["name"], y_centre, name)
-            c.drawRightString(
-                col_x["qty"] + col_w["qty"], y_centre, str(cnt),
-            )
-
-    # ═══════════════════════════════════════════════════════════════════
-    # Grid pages
-    # ═══════════════════════════════════════════════════════════════════
+        y = start()
+        box = 4.6 * mm
+        for part in self.parts:
+            if y < self.BOTTOM:
+                y = start()
+            self.c.setStrokeColor(GREY)
+            self.c.setLineWidth(0.5)
+            self.c.rect(x0, y - 1.2 * mm, box, box, fill=0, stroke=1)
+            if part["index"] is not None:
+                self._color_cell(cols["no"], y - 1.2 * mm, box, part["index"], 7)
+            self._text(cols["code"], y, part["code"], 9)
+            self._text(cols["part"], y, t[part["kind"]], 9)
+            self._text(cols["color"], y, part["name"], 9)
+            self._text(right, y, part["count"], 9, bold=True, align="right")
+            y -= 6.2 * mm
 
     def _grid_pages(self):
-        """Generate one grid page for 32×32, or 4 quadrant pages for 64×64."""
-        if self.bricks == 64:
-            quadrants = [
-                ((0, 0, 32, 32), self.t["plate_a"], "A", "AF"),
-                ((0, 32, 32, 64), self.t["plate_b"], "B", "AF"),
-                ((32, 0, 64, 32), self.t["plate_c"], "C", "AF"),
-                ((32, 32, 64, 64), self.t["plate_d"], "D", "AF"),
-            ]
-            for y_start, x_start, y_end, x_end in [
-                (0, 0, 32, 32),
-                (0, 32, 32, 64),
-                (32, 0, 64, 32),
-                (32, 32, 64, 64),
-            ]:
-                label = (quadrants[0][1] if y_start == 0 and x_start == 0 else
-                         quadrants[1][1] if y_start == 0 and x_start == 32 else
-                         quadrants[2][1] if y_start == 32 and x_start == 0 else
-                         quadrants[3][1])
-                letter_num = "AF"
-                quadrant_label = label
-                self._draw_one_grid(
-                    self.mapped[y_start:y_end, x_start:x_end],
-                    local_bricks=32,
-                    global_y_offset=y_start,
-                    global_x_offset=x_start,
-                    title=self.t["plate_title"].format(
-                        label=quadrant_label, n=32, letter=letter_num,
-                    ),
-                )
+        n = self.mosaic.size
+        for r0 in range(0, n, PLATE):
+            for c0 in range(0, n, PLATE):
+                self._grid_page(r0, c0)
+
+    def _grid_page(self, r0: int, c0: int):
+        t = self.t
+        area = t["range"].format(
+            c0=col_letter(c0), c1=col_letter(c0 + PLATE - 1), r0=r0 + 1, r1=r0 + PLATE
+        )
+        if self.mosaic.connectors:
+            k = 2 * (r0 // PLATE) + c0 // PLATE
+            heading = f"{t['plate'].format(p='ABCD'[k])} ({t['positions'][k]})"
         else:
-            last_col = _col_letter(self.bricks - 1)  # AF for 32
-            self._draw_one_grid(
-                self.mapped,
-                local_bricks=self.bricks,
-                global_y_offset=0,
-                global_x_offset=0,
-                title=self.t["full_grid_title"].format(n=self.bricks),
-            )
+            heading = t["grid"]
+        y = self._start_page(heading)
+        self._text(self.MARGIN, y + 1.5 * mm, area, 9, color=GREY)
 
-    def _draw_one_grid(
-        self,
-        tile,
-        local_bricks: int,
-        global_y_offset: int,
-        global_x_offset: int,
-        title: str,
-    ):
-        """Draw a single grid (one quadrant or full 32×)."""
-        self._new_page()
-        c = self.c
+        x0 = self.MARGIN + 5 * mm
+        y0 = y - 5 * mm
+        cell = (self.w - 2 * self.MARGIN - 10 * mm) / PLATE
+        side = PLATE * cell
+        counts = Counter()
+        framed = []
+        for r in range(PLATE):
+            for col in range(PLATE):
+                pos = (r0 + r, c0 + col)
+                x, cy = x0 + col * cell, y0 - (r + 1) * cell
+                index = int(self.mosaic.indices[pos])
+                self._color_cell(x, cy, cell, index, 6.5)
+                if pos in self.bridged:
+                    framed.append((x, cy))
+                else:
+                    counts[index] += 1
 
-        x = self.MARGIN + 6 * mm  # extra margin for row labels
-        y = self.ph - self.MARGIN - self.HEADER_Y_OFFSET - 6 * mm
+        # Heavier lines every 8 studs help keep one's place
+        self.c.setStrokeColor(black)
+        self.c.setLineWidth(1)
+        for i in range(0, PLATE + 1, 8):
+            self.c.line(x0 + i * cell, y0, x0 + i * cell, y0 - side)
+            self.c.line(x0, y0 - i * cell, x0 + side, y0 - i * cell)
 
-        # ── Title ────────────────────────────────────────────────────
-        c.setFont("Helvetica-Bold", 12)
-        c.setFillColor(rl_colors.Color(0, 0, 0))
-        c.drawString(x, y, title)
-        y -= 8 * mm
+        # White under red keeps the frame visible on red pieces
+        for color, width in ((white, 3.4), (RED, 1.6)):
+            self.c.setStrokeColor(color)
+            self.c.setLineWidth(width)
+            for x, cy in framed:
+                self.c.rect(x + 0.8, cy + 0.8, cell - 1.6, cell - 1.6, fill=0, stroke=1)
 
-        # ── Compute cell size ─────────────────────────────────────────
-        grid_w = self.pw - x - self.MARGIN
-        grid_h = y - self.MARGIN_BOTTOM - 6 * mm
-        cell_pt = self.cell_size_mm * mm
+        for i in range(PLATE):
+            cx = x0 + (i + 0.5) * cell
+            for ly in (y0 + 1.2 * mm, y0 - side - 3 * mm):
+                self._text(cx, ly, col_letter(c0 + i), 6, color=GREY, align="center")
+            ly = y0 - (i + 0.5) * cell - 2
+            self._text(x0 - 1.2 * mm, ly, r0 + i + 1, 6, color=GREY, align="right")
+            self._text(x0 + side + 1.2 * mm, ly, r0 + i + 1, 6, color=GREY)
 
-        if grid_w // cell_pt < local_bricks:
-            cell_pt = grid_w / local_bricks
-        if grid_h // cell_pt < local_bricks:
-            cell_pt = grid_h / local_bricks
+        y = y0 - side - 9 * mm
+        if framed:
+            self._text(self.MARGIN, y, t["empty"], 8, color=RED)
+            y -= 5.5 * mm
+        self._text(self.MARGIN, y, t["legend"], 10, bold=True)
+        y -= 6 * mm
+        # Three columns of 15 rows hold the whole 43-colour palette
+        for k, (index, count) in enumerate(sorted(counts.items(), key=lambda e: self.number[e[0]])):
+            lx = self.MARGIN + (k // 15) * 60 * mm
+            ly = y - (k % 15) * 4.2 * mm
+            self._color_cell(lx, ly - 1 * mm, 3.7 * mm, index, 6)
+            self._text(lx + 5.5 * mm, ly, f"{count} x", 7.5, bold=True)
+            self._text(lx + 14 * mm, ly, self.palette[index].name, 7.5)
 
-        start_x = x
-        start_y = y
+    def _assembly_page(self):
+        t, n = self.t, self.mosaic.size
+        y = self._start_page(t["assembly"])
+        self._text(self.MARGIN, y, t["assembly_sub"], 9, color=GREY)
 
-        # ── Draw cells ───────────────────────────────────────────────
-        for ry in range(local_bricks):
-            for rx in range(local_bricks):
-                rgb = tuple(tile[ry, rx])
-                cx = start_x + rx * cell_pt
-                cy = start_y - ry * cell_pt
-                try:
-                    c.setFillColor(
-                        rl_colors.Color(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255)
-                    )
-                except Exception:
-                    c.setFillColor(rl_colors.Color(0, 0, 0))
-                c.rect(cx, cy - cell_pt, cell_pt, cell_pt, fill=1, stroke=0)
+        side = 130 * mm
+        cell = side / n
+        x0, y0 = (self.w - side) / 2, y - 7 * mm
+        self.c.drawImage(ImageReader(render_preview(self.mosaic, 8)), x0, y0 - side, side, side)
+        # Wash the picture out so that the marks stand out
+        self.c.setFillColor(Color(1, 1, 1, alpha=0.55))
+        self.c.rect(x0, y0 - side, side, side, fill=1, stroke=0)
+        self.c.setStrokeColor(black)
+        self.c.setLineWidth(0.8)
+        for i in range(0, n + 1, PLATE):
+            self.c.line(x0 + i * cell, y0, x0 + i * cell, y0 - side)
+            self.c.line(x0, y0 - i * cell, x0 + side, y0 - i * cell)
+        for k, letter in enumerate("ABCD"):
+            self._text(x0 + (k % 2 + 0.5) * side / 2, y0 - (k // 2 + 0.5) * side / 2 - 10,
+                       letter, 30, bold=True, align="center")
+        self.c.setFillColor(RED)
+        for (ra, ca), (rb, cb) in self.mosaic.connectors:
+            self.c.rect(x0 + ca * cell, y0 - (rb + 1) * cell,
+                        (cb - ca + 1) * cell, (rb - ra + 1) * cell, fill=1, stroke=0)
 
-                # Cell border
-                c.setStrokeColor(rl_colors.Color(0.15, 0.15, 0.15))
-                c.setLineWidth(0.3)
-                c.rect(cx, cy - cell_pt, cell_pt, cell_pt, fill=0, stroke=1)
-
-        # ── Thick lines every 8 bricks ───────────────────────────────
-        c.setStrokeColor(rl_colors.Color(0.05, 0.05, 0.05))
-        c.setLineWidth(0.8)
-        for i in range(0, local_bricks + 1, 8):
-            lx = start_x + i * cell_pt
-            c.line(lx, start_y, lx, start_y - local_bricks * cell_pt)
-            ly = start_y - i * cell_pt
-            c.line(start_x, ly, start_x + local_bricks * cell_pt, ly)
-
-        # ── Coordinate labels every 4 bricks ─────────────────────────
-        c.setFont("Helvetica", 5)
-        c.setFillColor(rl_colors.Color(0, 0, 0))
-        label_span = 4
-
-        # Bottom labels (columns: A, E, I, M, …)
-        for i in range(0, local_bricks, label_span):
-            col_idx = global_x_offset + i
-            letter = _col_letter(col_idx)
-            cx = start_x + i * cell_pt + (label_span * cell_pt) / 2
-            cy = start_y - local_bricks * cell_pt - 3.5 * mm
-            c.drawCentredString(cx, cy, letter)
-
-        # Left labels (rows: 1, 5, 9, 13, …)
-        for i in range(0, local_bricks, label_span):
-            row_num = global_y_offset + i + 1
-            ry = start_y - i * cell_pt - (label_span * cell_pt) / 2
-            c.drawRightString(start_x - 3.5 * mm, ry + 0.6 * mm, str(row_num))
+        y = y0 - side - 10 * mm
+        for k, (a, b) in enumerate(self.mosaic.connectors):
+            lx = self.MARGIN + (k // 8) * 45 * mm
+            ly = y - (k % 8) * 6 * mm
+            self._color_cell(lx, ly - 1.2 * mm, 4.2 * mm, int(self.mosaic.indices[a]), 6.5)
+            self._text(lx + 6.5 * mm, ly, f"{cell_name(a)} - {cell_name(b)}", 9)

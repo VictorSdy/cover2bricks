@@ -1,5 +1,4 @@
-# ─── Cover2Bricks — docker-compose ─────────────────────────────────────
-# One command to run the full app: docker compose up -d
+# Start with: docker compose up -d --build
 services:
   cover2bricks:
     build:
@@ -7,10 +6,6 @@ services:
       network: host
     container_name: cover2bricks
     ports:
-      - "${COVER2BRICKS_PORT:-8000}:8000"
+      # Local machine only by default; set COVER2BRICKS_BIND=0.0.0.0 to open it to the network
+      - "${COVER2BRICKS_BIND:-127.0.0.1}:${COVER2BRICKS_PORT:-8000}:8000"
     restart: unless-stopped
-    environment:
-      - PYTHONUNBUFFERED=1
-    # Optional: mount the output directory for persistent exports
-    # volumes:
-    #   - ./output:/app/backend/output

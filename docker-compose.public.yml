@@ -1,0 +1,30 @@
+# Internet-facing setup: HTTPS through Caddy, rate limit, memory limit.
+# docker compose -f docker-compose.yml -f docker-compose.public.yml up -d --build
+services:
+  cover2bricks:
+    ports: !reset []  # only reachable through Caddy
+    environment:
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-120}
+      # Trust the visitor address sent by Caddy, the only one able to connect
+      FORWARDED_ALLOW_IPS: "*"
+    mem_limit: 2g
+    read_only: true
+    tmpfs: /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      cover2bricks:
+        condition: service_healthy
+
+volumes:
+  caddy_data:

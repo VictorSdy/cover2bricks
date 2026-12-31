@@ -1,44 +1,44 @@
-﻿value,children,rgb
-302421,Bright Red,#b40000
-6469084,Reddish Orange,#ca4c0b
-6330584,Nougat,#bb805a
-6186012,Dark Orange,#91501c
-6357797,Light Nougat,#e1bea1
-4221744,Reddish Brown,#5f3109
-6215606,Medium Nougat,#aa7d55
-4524929,Bright Orange,#d67923
-6194729,Dark Brown,#372100
-6073040,Flame Yellowish Orange,#fcac00
-4549436,Sand Yellow,#897d62
-4159553,Brick Yellow,#ccb98d
-6069887,Warm Gold,#b9953b
-302424,Bright Yellow,#fac80a
-6058014,Cool Yellow,#ffec6c
-6058245,Olive Green,#77774e
-6465247,Vibrant Yellow,#ffff00
-4621557,Bright Yellowish Green,#a5ca18
-6401817,Bright Green,#58ab41
-302428,Dark Green,#00852b
-6055169,Earth Green,#00451a
-6099189,Sand Green,#708e7c
-6058016,Aqua,#d3f2ea
-6213778,Bright Bluish Green,#009894
-6097493,Medium Azur,#68c3e2
-6151664,Dark Azur,#469bc3
-302426,Black,#1b2a34
-302423,Bright Blue,#1e5aa8
-6184484,Light Royal Blue,#9dc3f7
-4179826,Medium Blue,#7396c8
-6257079,Sand Blue,#70819a
-4184108,Earth Blue,#19325a
-6231376,Medium Lilac,#441a91
-4619521,Medium Lavender,#a06eb9
-6099363,Lavender,#cda4de
-6096942,Bright Reddish Violet,#901f76
-6217797,Bright Purple,#c8509b
-6031883,Light Purple,#ff9ecd
-4539114,New Dark Red,#720012
-6258091,Vibrant Coral,#f06d78
-302401,White,#f4f4f4
-4211399,Medium Stone Grey,#969696
-4210719,Dark Stone Grey,#646464
+value,children,rgb,plate_1x2
+302421,Bright Red,#b40000,302321
+6469084,Reddish Orange,#ca4c0b,6466720
+6330584,Nougat,#bb805a,6330401
+6186012,Dark Orange,#91501c,4570877
+6357797,Light Nougat,#e1bea1,6369188
+4221744,Reddish Brown,#5f3109,4211150
+6215606,Medium Nougat,#aa7d55,6218360
+4524929,Bright Orange,#d67923,4177932
+6194729,Dark Brown,#372100,6058221
+6073040,Flame Yellowish Orange,#fcac00,6028736
+4549436,Sand Yellow,#897d62,4528604
+4159553,Brick Yellow,#ccb98d,4113917
+6069887,Warm Gold,#b9953b,6218047
+302424,Bright Yellow,#fac80a,302324
+6058014,Cool Yellow,#ffec6c,6554796
+6058245,Olive Green,#77774e,6016483
+6465247,Vibrant Yellow,#ffff00,6382324
+4621557,Bright Yellowish Green,#a5ca18,4164037
+6401817,Bright Green,#58ab41,6343326
+302428,Dark Green,#00852b,302328
+6055169,Earth Green,#00451a,6618076
+6099189,Sand Green,#708e7c,4655080
+6058016,Aqua,#d3f2ea,6146701
+6213778,Bright Bluish Green,#009894,6213777
+6097493,Medium Azur,#68c3e2,6603337
+6151664,Dark Azur,#469bc3,4653988
+302426,Black,#1b2a34,302326
+302423,Bright Blue,#1e5aa8,302323
+6184484,Light Royal Blue,#9dc3f7,6469765
+4179826,Medium Blue,#7396c8,4179825
+6257079,Sand Blue,#70819a,6198156
+4184108,Earth Blue,#19325a,6554191
+6231376,Medium Lilac,#441a91,4655695
+4619521,Medium Lavender,#a06eb9,4619512
+6099363,Lavender,#cda4de,6099190
+6096942,Bright Reddish Violet,#901f76,6103415
+6217797,Bright Purple,#c8509b,6057387
+6031883,Light Purple,#ff9ecd,4654128
+4539114,New Dark Red,#720012,4539097
+6258091,Vibrant Coral,#f06d78,6258094
+302401,White,#f4f4f4,302301
+4211399,Medium Stone Grey,#969696,4211398
+4210719,Dark Stone Grey,#646464,4211063
