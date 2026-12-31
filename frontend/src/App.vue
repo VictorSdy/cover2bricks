@@ -49,6 +49,10 @@ const TABS = {
 type Tab = keyof typeof TABS
 const tab = ref<Tab>('crop')
 const touch = matchMedia('(pointer: coarse)').matches
+// Same limits as the phone layout in style.css
+const phoneQuery = matchMedia('(max-width: 900px), (max-height: 500px)')
+const phone = ref(phoneQuery.matches)
+phoneQuery.addEventListener('change', e => { phone.value = e.matches })
 
 const modelKey = ref(0) // changing it rebuilds the 3D view
 const viewer = useTemplateRef<{ recenter: () => void }>('viewer')
@@ -103,10 +107,15 @@ function onClose(close: boolean) {
   flashHint('hintClose')
 }
 
-/** Pressing 3D again while in 3D brings the camera back to its starting point. */
-function show3d() {
-  if (view.value === '3d') viewer.value?.recenter()
-  else view.value = '3d'
+/** The 3D button always leads to the same known view: whole mosaic, assembled, seen from the start. */
+async function show3d() {
+  exploded.value = false
+  if (view.value === '2d') {
+    view.value = '3d'
+    return
+  }
+  await nextTick() // the starting point depends on the size of the assembled mosaic
+  viewer.value?.recenter()
 }
 
 // Full screen. The stage covers the page with CSS, since iPhones refuse the real full
@@ -183,6 +192,16 @@ onBeforeUnmount(() => {
   document.removeEventListener('gesturestart', stopPageZoom)
   document.removeEventListener('touchend', stopDoubleTap)
 })
+
+/** Browsers ignore a tap made just after a swipe, taking it for a way to stop the motion.
+ *  The buttons over the mosaic must always answer: press them as the finger lifts. */
+function onToolTouch(e: TouchEvent) {
+  const button = (e.target as Element).closest('button')
+  const { clientX, clientY } = e.changedTouches[0]
+  if (!button?.contains(document.elementFromPoint(clientX, clientY))) return
+  e.preventDefault() // no second click from the browser
+  button.click()
+}
 
 function on3dUnsupported() {
   view.value = '2d'
@@ -351,6 +370,19 @@ async function sharePdf() {
   }
 }
 
+// Large screens read the plan in a window above the page. Phones cannot embed a PDF: they get
+// download and share buttons instead.
+const pdfDialog = ref<HTMLDialogElement | null>(null)
+const pdfOpen = ref(false)
+
+function openPlan() {
+  if (!phone.value) {
+    pdfOpen.value = true
+    pdfDialog.value?.showModal()
+  }
+  if (!pdfUrl.value) exportPlan(false)
+}
+
 async function exportPlan(withCsv: boolean) {
   const requested = revision
   exporting.value = true
@@ -370,6 +402,7 @@ async function exportPlan(withCsv: boolean) {
     }
     error.value = ''
   } catch (e) {
+    pdfDialog.value?.close() // or it would hide the message
     showError(e)
   } finally {
     exporting.value = false
@@ -398,11 +431,7 @@ onBeforeUnmount(() => {
   >
     <header class="bar">
       <h1 class="brand">
-        <svg viewBox="0 0 28 28" aria-hidden="true">
-          <rect width="28" height="28" rx="7" />
-          <circle cx="9.5" cy="9.5" r="3.6" /><circle cx="18.5" cy="9.5" r="3.6" />
-          <circle cx="9.5" cy="18.5" r="3.6" /><circle cx="18.5" cy="18.5" r="3.6" />
-        </svg>
+        <img src="/logo.svg" alt="" />
         Cover2Bricks
       </h1>
       <button class="lang" :aria-label="t.switchLang" @click="lang = lang === 'fr' ? 'en' : 'fr'">
@@ -413,67 +442,88 @@ onBeforeUnmount(() => {
     <p v-if="error" class="error" role="alert">{{ error }}</p>
 
     <main class="workspace">
-      <section ref="stageEl" class="stage" :class="{ dragging, full }">
-        <div v-if="!result && (previewing || touch)" class="upload-zone">
-          <span v-if="previewing" class="spinner"></span>
-          <strong>{{ previewing ? t.generating : t.dropImageTouch }}</strong>
-          <ImageSource v-if="!previewing" :camera="t.takePhoto" :library="t.chooseImage" @pick="pickImage" />
-        </div>
-        <button v-else-if="!result" class="upload-zone" @click="fileInput?.click()">
-          <strong>{{ t.dropImage }}</strong>
-          <span>{{ t.dropHint }}</span>
-        </button>
-
-        <template v-else>
-          <div class="viewer" :class="{ busy: previewing }" @pointerdown="onPress" @pointerup="onRelease" @pointercancel="press = null">
-            <Mosaic3D
-              v-if="view === '3d'"
-              ref="viewer"
-              :key="modelKey"
-              :mosaic="result"
-              :exploded="exploded"
-              :label="t.view3d"
-              @unsupported="on3dUnsupported"
-              @restored="modelKey++"
-              @away="away = $event"
-              @close="onClose"
-            />
-            <img v-else :src="imageUrl" class="mosaic-img" :alt="t.preview" />
+      <div class="stage-area">
+        <section ref="stageEl" class="stage" :class="{ dragging, full }">
+          <div v-if="!result && (previewing || touch)" class="upload-zone">
+            <span v-if="previewing" class="spinner"></span>
+            <strong>{{ previewing ? t.generating : t.dropImageTouch }}</strong>
+            <ImageSource v-if="!previewing" :camera="t.takePhoto" :library="t.chooseImage" @pick="pickImage" />
           </div>
-          <div class="stage-tools">
-            <div class="segmented" role="group" :aria-label="t.preview">
-              <button :aria-pressed="view === '3d'" :title="t.recenter" @click="show3d">
-                3D
-                <svg v-if="view === '3d' && away" viewBox="0 0 24 24" role="img" :aria-label="t.recenter">
-                  <path d="M4 5v5h5M4.6 10a8 8 0 1 1-.5 4" />
+          <button v-else-if="!result" class="upload-zone" @click="fileInput?.click()">
+            <strong>{{ t.dropImage }}</strong>
+            <span>{{ t.dropHint }}</span>
+          </button>
+
+          <template v-else>
+            <div class="viewer" :class="{ busy: previewing }" @pointerdown="onPress" @pointerup="onRelease" @pointercancel="press = null">
+              <Mosaic3D
+                v-if="view === '3d'"
+                ref="viewer"
+                :key="modelKey"
+                :mosaic="result"
+                :exploded="exploded"
+                :label="t.view3d"
+                @unsupported="on3dUnsupported"
+                @restored="modelKey++"
+                @away="away = $event"
+                @close="onClose"
+              />
+              <img v-else :src="imageUrl" class="mosaic-img" :alt="t.preview" />
+            </div>
+            <div class="stage-tools" @touchend="onToolTouch">
+              <div class="segmented" role="group" :aria-label="t.preview">
+                <button :aria-pressed="view === '3d'" :title="t.recenter" @click="show3d">
+                  3D
+                  <svg v-if="view === '3d' && (away || exploded)" viewBox="0 0 24 24" role="img" :aria-label="t.recenter">
+                    <path d="M4 5v5h5M4.6 10a8 8 0 1 1-.5 4" />
+                  </svg>
+                </button>
+                <button :aria-pressed="view === '2d'" @click="view = '2d'">2D</button>
+              </div>
+              <button
+                v-if="view === '3d' && result.connectors.length"
+                class="pill"
+                :aria-pressed="exploded"
+                :title="t.explodedHint"
+                @click="exploded = !exploded"
+              >
+                {{ t.exploded }}
+              </button>
+              <button class="pill icon" :aria-label="full ? t.leaveFull : t.enterFull" @click="full ? leaveFull() : enterFull()">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path :d="full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'" />
                 </svg>
               </button>
-              <button :aria-pressed="view === '2d'" @click="view = '2d'">2D</button>
             </div>
-            <button
-              v-if="view === '3d' && result.connectors.length"
-              class="pill"
-              :aria-pressed="exploded"
-              :title="t.explodedHint"
-              @click="exploded = !exploded"
-            >
-              {{ t.exploded }}
-            </button>
-            <button class="pill icon" :aria-label="full ? t.leaveFull : t.enterFull" @click="full ? leaveFull() : enterFull()">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path :d="full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'" />
-              </svg>
-            </button>
-          </div>
-          <p v-if="view === '3d' && hint" class="stage-hint"><span>{{ t[hint] }}</span></p>
-        </template>
-      </section>
+            <p v-if="view === '3d' && hint" class="stage-hint"><span>{{ t[hint] }}</span></p>
+          </template>
+        </section>
+      </div>
 
       <input ref="fileInput" type="file" accept="image/*" hidden @change="onFileChange" />
       <input ref="cameraInput" type="file" accept="image/*" capture="environment" hidden @change="onFileChange" />
       <dialog ref="sourceDialog" class="source-dialog" :aria-label="t.replaceImage" @click.self="sourceDialog?.close()">
         <ImageSource :camera="t.takePhoto" :library="t.chooseImage" @pick="pickImage" />
         <button class="link" @click="sourceDialog?.close()">{{ t.cancel }}</button>
+      </dialog>
+      <dialog
+        ref="pdfDialog"
+        class="pdf-dialog"
+        :aria-label="t.pdf"
+        @click.self="pdfDialog?.close()"
+        @close="pdfOpen = false"
+      >
+        <template v-if="pdfOpen">
+          <header>
+            <h2>{{ t.pdf }}</h2>
+            <a v-if="pdfUrl" :href="pdfUrl" download="cover2bricks.pdf" class="btn primary">{{ t.downloadPdf }}</a>
+            <button class="btn close" :aria-label="t.close" @click="pdfDialog?.close()">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+            </button>
+          </header>
+          <embed v-if="pdfUrl" :src="pdfUrl" type="application/pdf" />
+          <p v-else class="pdf-wait"><span class="spinner"></span>{{ t.generatingPdf }}</p>
+        </template>
       </dialog>
       <div class="sheet">
         <aside class="panel">
@@ -510,19 +560,17 @@ onBeforeUnmount(() => {
 
           <div v-if="result" class="exports">
             <p class="mosaic-info">{{ t.summary(pieces, result.info.colors, result.info.size_cm) }}</p>
-            <button class="btn primary" :disabled="exporting" @click="exportPlan(false)">{{ t.pdf }}</button>
+            <button class="btn primary" :disabled="exporting" @click="openPlan">{{ t.pdf }}</button>
             <button class="btn" :disabled="exporting" @click="exportPlan(true)">{{ t.zip }}</button>
             <a class="btn" :href="imageUrl" download="cover2bricks.png">{{ t.png }}</a>
           </div>
         </aside>
 
-        <section v-if="pdfUrl" class="card pdf-section">
+        <section v-if="pdfUrl && phone" class="card pdf-section">
           <div class="field-head">
-            <h2>{{ t.pdf }}</h2>
             <a :href="pdfUrl" download="cover2bricks.pdf" class="btn primary">{{ t.downloadPdf }}</a>
             <button v-if="canShare" class="btn" @click="sharePdf">{{ t.share }}</button>
           </div>
-          <embed :src="pdfUrl" type="application/pdf" />
         </section>
 
         <section v-if="result" class="card parts">

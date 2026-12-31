@@ -24,12 +24,15 @@ let frame = 0
 interface Flight { start: number; target: THREE.Vector3; from: THREE.Spherical; to: THREE.Spherical }
 let flight: Flight | null = null
 let homeDistance = 1
+let coasting = false // a trackpad may keep sending wheel events after the button was pressed
+let lastWheel = 0
 let away = false // has the user left the starting point?
 let close = false // near enough for one finger to slide along the mosaic
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const touch = matchMedia('(pointer: coarse)').matches
 
 let separation = 0 // 0: assembled, 1: exploded
+let separationTime = 0 // when it last changed
 
 const scene = new THREE.Scene()
 const camera = new THREE.PerspectiveCamera(30, 1, 1, 2000)
@@ -151,7 +154,10 @@ function draw() {
   frame = 0
   const goal = props.exploded ? 1 : 0
   if (separation !== goal) {
-    separation += (goal - separation) * 0.14
+    // By elapsed time, not by image: takes as long on a slow computer
+    const now = performance.now()
+    separation += (goal - separation) * (1 - Math.exp((separationTime - now) / 110))
+    separationTime = now
     if (reducedMotion.matches || Math.abs(goal - separation) < 0.002) separation = goal
     placeBoards()
     invalidate()
@@ -172,11 +178,8 @@ function draw() {
 /** Starting point of the camera: three-quarter view that just fits the whole mosaic. */
 function homePosition() {
   const half = props.mosaic.matrix.length / 2 + (props.exploded ? APART : 0)
-  // On a tall screen, face the mosaic more squarely so that it fills the width
-  const direction = (camera.aspect < 0.8
-    ? new THREE.Vector3(-0.1, 0.85, 0.42)
-    : new THREE.Vector3(-0.3, 0.8, 0.62)
-  ).normalize()
+  // The same angle everywhere, full screen included: only the distance adapts to the frame
+  const direction = new THREE.Vector3(-0.3, 0.8, 0.62).normalize()
   const right = new THREE.Vector3(0, 1, 0).cross(direction).normalize()
   const up = direction.clone().cross(right)
   const slope = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
@@ -200,7 +203,16 @@ function updateLimits() {
   camera.updateProjectionMatrix()
 }
 
+/** Forget what is left of the last gesture: an update without damping uses it up. */
+function stopMotion() {
+  twist.pending = 0
+  controls!.enableDamping = false
+  controls!.update()
+  controls!.enableDamping = true
+}
+
 function goHome() {
+  stopMotion()
   updateLimits()
   flight = null
   controls!.target.set(0, 0, 0)
@@ -218,11 +230,9 @@ function setAway(value: boolean) {
 /** Glide back to the starting point. */
 function recenter() {
   if (!controls) return
-  // An update without damping drops what is left of the last gesture
-  controls.enableDamping = false
-  controls.update()
-  controls.enableDamping = true
+  stopMotion()
   updateLimits()
+  coasting = true
   flight = {
     // Reduced motion: a flight that started long ago arrives at once
     start: reducedMotion.matches ? -Infinity : performance.now(),
@@ -247,6 +257,15 @@ function fly({ start, target, from, to }: Flight) {
     .add(controls!.target)
   camera.lookAt(controls!.target)
   invalidate()
+}
+
+/** Without this, the end of a trackpad swipe would stop the way back half done. */
+function onWheel(e: WheelEvent) {
+  coasting &&= !!flight || e.timeStamp - lastWheel < 250
+  lastWheel = e.timeStamp
+  if (!coasting) return
+  e.preventDefault()
+  e.stopPropagation()
 }
 
 // Twisting two fingers turns the mosaic, which OrbitControls does not offer
@@ -386,6 +405,7 @@ onMounted(() => {
   setupScene(renderer)
 
   const surface = renderer.domElement
+  el.addEventListener('wheel', onWheel, { capture: true, passive: false }) // before OrbitControls
   surface.addEventListener('pointerdown', onPointerDown)
   surface.addEventListener('pointermove', onPointerMove)
   surface.addEventListener('pointerup', onPointerEnd)
@@ -400,7 +420,8 @@ onMounted(() => {
   controls.zoomToCursor = true // zoom where the fingers or the mouse are
   controls.screenSpacePanning = false // slide along the mosaic
   controls.addEventListener('change', invalidate)
-  controls.addEventListener('start', () => { flight = null })
+  // Touched on its way back: arrive at once, so that the new gesture starts from a known view
+  controls.addEventListener('start', () => { if (flight) goHome() })
 
   const resize = () => {
     if (!el.clientWidth) return
@@ -431,6 +452,7 @@ watch(() => props.mosaic, (now, before) => {
 })
 watch(() => props.exploded, () => {
   if (!renderer) return
+  separationTime = performance.now()
   updateLimits()
   if (away) invalidate()
   else recenter() // the frame grows or shrinks with the mosaic

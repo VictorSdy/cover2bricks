@@ -83,7 +83,7 @@ Choix du langage : Python. Un aperçu ou un plan est calculé en moins d'une sec
 | UI-01 | Thème | Clair ou sombre selon le réglage du système, couleurs en variables CSS |
 | UI-02 | Couleur d'accent | Rouge `#d3121d`, réservé à l'action principale et aux états actifs |
 | UI-03 | Typographie | Police du système |
-| UI-04 | Disposition | Grande scène avec la mosaïque, panneau de réglages à droite |
+| UI-04 | Disposition | Grande scène avec la mosaïque, panneau de réglages à droite ; la scène suit le défilement à côté des réglages, sans jamais recouvrir la liste des pièces |
 | UI-05 | Mobile | Voir 4.5 |
 | UI-06 | Accessibilité | Utilisable au clavier, focus visible, animations réduites si demandé |
 
@@ -117,7 +117,9 @@ Choix du langage : Python. Un aperçu ou un plan est calculé en moins d'une sec
 | UI-26 | Gestes | Un doigt : tourner, ou déplacer en vue rapprochée. Deux doigts : zoomer à l'endroit visé, déplacer et pivoter |
 | UI-33 | Boutons en plein écran | En bas de l'écran sur téléphone |
 | UI-27 | Garde-fous | Jamais à l'envers ni de dos ; en dézoomant, la mosaïque revient au centre |
-| UI-28 | Recentrage | Appuyer sur « 3D » en vue 3D ramène en douceur à la vue initiale |
+| UI-28 | Recentrage | Appuyer sur « 3D » mène toujours à la même vue initiale : mosaïque entière et assemblée, sous le même angle partout, plein écran compris ; même juste après un geste ou si l'on touche l'écran pendant le retour |
+| UI-35 | Logo | Brique 2×2 rouge en volume, sans inscription ; la même pour l'onglet et l'écran d'accueil |
+| UI-36 | Lecture du plan | Ordinateur : fenêtre par-dessus la page, avec téléchargement ; fermeture par la croix, Échap ou un clic à côté |
 | UI-29 | Plein écran | Bouton dédié, ou toucher la mosaïque sur téléphone ; sortie par le bouton, Échap ou le geste Retour du téléphone |
 
 ### 4.5 Mobile (largeur ≤ 900px ou hauteur ≤ 500px)
