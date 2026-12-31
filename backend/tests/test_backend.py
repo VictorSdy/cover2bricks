@@ -1,329 +1,261 @@
-"""Tests unitaires backend Cover2Bricks — T-01 à T-15.
-Run:  pytest tests/ -v  (depuis backend/)
-"""
-import io
+"""Backend tests. Run from backend/: python -m pytest"""
 import csv
+import io
+import zipfile
+
 import numpy as np
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 from PIL import Image
 
-
-class TestImageToBrickMatrix:
-    def test_32_bricks(self, test_image_rgb):
-        """T-01: 256×256 → matrice 32×32"""
-        from utils import image_to_brick_matrix
-        mat = image_to_brick_matrix(test_image_rgb, bricks=32)
-        assert mat.shape == (32, 32, 3)
-
-    def test_64_bricks(self, test_image_large):
-        """T-02: 512×512 → matrice 64×64"""
-        from utils import image_to_brick_matrix
-        mat = image_to_brick_matrix(test_image_large, bricks=64)
-        assert mat.shape == (64, 64, 3)
-
-    def test_with_crop(self, test_image_rgb):
-        """T-03: crop_box → matrice recadrée"""
-        from utils import image_to_brick_matrix
-        crop = (32, 32, 160, 160)
-        mat = image_to_brick_matrix(test_image_rgb, bricks=16, crop_box=crop)
-        assert mat.shape == (16, 16, 3)
-
-    def test_auto_square_crop(self):
-        """Image non-carrée → crop centré"""
-        from utils import image_to_brick_matrix
-        rect = Image.new("RGB", (400, 200), (255, 0, 0))
-        mat = image_to_brick_matrix(rect, bricks=32)
-        assert mat.shape == (32, 32, 3)
-
-    def test_red_uniform_color(self, test_image_rgb, palette_rgb):
-        """T-04: rouge unifié → couleur rouge dominante dans la palette"""
-        from utils import image_to_brick_matrix, map_to_palette
-        mat = image_to_brick_matrix(test_image_rgb, bricks=8)
-        mapped, counts = map_to_palette(mat, palette_rgb)
-        top = sorted(counts, key=lambda c: c["count"], reverse=True)[0]
-        r, g, b = top["rgb"]
-        assert r > g + 20, f"Rouge attendu, rgb={top['rgb']}"
+from color import ciede2000, rgb_to_lab
+from .conftest import png
+from main import FrontendFiles
+from mosaic import (
+    CONNECTOR_SPACING, build_mosaic, image_to_brick_matrix, map_to_palette, parts_list,
+    render_preview,
+)
+from palette import load_palette
+from pdf_builder import PDFBuilder, cell_name, col_letter
+from protection import Protection
 
 
-class TestMapToPalette:
-    def test_uniform_image_counts(self, test_image_rgb, palette_rgb):
-        """T-05: image unie 8×8 → total = 64 briques"""
-        from utils import image_to_brick_matrix, map_to_palette
-        mat = image_to_brick_matrix(test_image_rgb, bricks=8)
-        mapped, counts = map_to_palette(mat, palette_rgb)
-        total = sum(c["count"] for c in counts)
-        assert total == 64
+class TestColor:
+    def test_lab_reference_values(self):
+        np.testing.assert_allclose(rgb_to_lab([255, 255, 255]), [100, 0, 0], atol=0.02)
+        np.testing.assert_allclose(rgb_to_lab([255, 0, 0]), [53.24, 80.09, 67.20], atol=0.02)
 
-    def test_counts_have_keys(self, test_image_large, palette_rgb):
-        from utils import image_to_brick_matrix, map_to_palette
-        mat = image_to_brick_matrix(test_image_large, bricks=16)
-        mapped, counts = map_to_palette(mat, palette_rgb)
-        for entry in counts:
-            assert all(k in entry for k in ("code", "name", "rgb", "count"))
-
-
-class TestExpandMosaic:
-    def test_expand_dimensions(self):
-        """T-06: 32×32 × cell 16 → image 512×512"""
-        from utils import expand_mosaic
-        mat = np.zeros((32, 32, 3), dtype=np.uint8)
-        mat[:, :] = [227, 0, 11]
-        img = expand_mosaic(mat, cell_size=16)
-        assert img.size == (512, 512)
-
-    def test_expand_pil_image(self):
-        from utils import expand_mosaic
-        mat = np.zeros((16, 16, 3), dtype=np.uint8)
-        img = expand_mosaic(mat, cell_size=8)
-        assert isinstance(img, Image.Image)
+    # Reference pairs published by Sharma, Wu & Dalal (2005)
+    @pytest.mark.parametrize("a, b, expected", [
+        ((50, 2.6772, -79.7751), (50, 0, -82.7485), 2.0425),
+        ((50, 0, 0), (50, -1, 2), 2.3669),
+        ((50, 2.49, -0.001), (50, -2.49, 0.0009), 7.1792),
+        ((50, 2.5, 0), (73, 25, -18), 27.1492),
+        ((60.2574, -34.0099, 36.2677), (60.4626, -34.1751, 39.4387), 1.2644),
+        ((2.0776, 0.0795, -1.1350), (0.9033, -0.0636, -0.5514), 0.9082),
+    ])
+    def test_ciede2000(self, a, b, expected):
+        assert ciede2000(a, b) == pytest.approx(expected, abs=1e-4)
+        assert ciede2000(b, a) == pytest.approx(expected, abs=1e-4)
 
 
 class TestPalette:
-    def test_palette_non_empty(self):
-        """T-07: palette non vide"""
-        from palette import get_rgb_palette
-        p = get_rgb_palette()
-        assert len(p) > 0
-        assert len(p[0]) == 3
+    def test_element_ids_are_unique(self):
+        ids = [i for c in load_palette() for i in (c.plate_1x1, c.plate_1x2)]
+        assert len(load_palette()) == 43
+        assert len(ids) == len(set(ids))
 
-    def test_palette_metadata_fields(self):
-        """T-08: metadata a code/name/rgb"""
-        from palette import get_palette_metadata
-        for entry in get_palette_metadata():
-            assert "code" in entry
-            assert "name" in entry
-            assert "rgb" in entry
-            assert all(0 <= v <= 255 for v in entry["rgb"])
+    def test_every_palette_color_maps_to_itself(self):
+        rgb = np.array([[c.rgb for c in load_palette()]], dtype=np.uint8)
+        assert map_to_palette(rgb).ravel().tolist() == list(range(43))
 
 
-class TestPDFGeneration:
-    def test_pdf_non_empty(self, test_image_rgb):
-        """T-09: PDF commence par %PDF-"""
-        from utils import image_to_brick_matrix, map_to_palette
-        from palette import get_rgb_palette
-        from reportlab.lib.pagesizes import A4
-        from reportlab.pdfgen import canvas as pdf_canvas
+class TestImage:
+    @pytest.mark.parametrize("bricks", [32, 64])
+    def test_shape(self, gradient, bricks):
+        assert image_to_brick_matrix(gradient, bricks).shape == (bricks, bricks, 3)
 
-        mat = image_to_brick_matrix(test_image_rgb, bricks=8)
-        mapped, counts = map_to_palette(mat, get_rgb_palette())
+    def test_non_square_is_center_cropped(self):
+        img = Image.new("RGB", (300, 100), "blue")
+        img.paste("red", (100, 0, 200, 100))
+        assert (image_to_brick_matrix(img) == [255, 0, 0]).all()
 
+    def test_crop(self):
+        img = Image.new("RGB", (200, 200), "blue")
+        img.paste("red", (0, 0, 100, 100))
+        assert (image_to_brick_matrix(img, 32, (0, 0, 100, 100)) == [255, 0, 0]).all()
+
+    def test_transparent_becomes_white(self):
+        assert (image_to_brick_matrix(Image.new("RGBA", (64, 64), (0, 0, 0, 0))) == 255).all()
+
+    def test_exif_orientation(self):
+        img = Image.new("RGB", (64, 64), "blue")
+        img.paste("red", (0, 0, 64, 32))  # red on top
+        exif = Image.Exif()
+        exif[0x0112] = 3  # rotated by 180 degrees
         buf = io.BytesIO()
-        c = pdf_canvas.Canvas(buf, pagesize=A4)
-        c.drawString(50, 800, "LEGO Build Plan")
-        c.save()
-        buf.seek(0)
-        data = buf.read()
-        assert len(data) > 1000
-        assert data.startswith(b"%PDF-")
-
-    def test_csv_format(self, test_image_rgb):
-        """T-10: CSV avec elementId, quantity"""
-        from utils import image_to_brick_matrix, map_to_palette
-        from palette import get_rgb_palette
-        mat = image_to_brick_matrix(test_image_rgb, bricks=8)
-        mapped, counts = map_to_palette(mat, get_rgb_palette())
-
-        out = io.StringIO()
-        w = csv.writer(out)
-        w.writerow(["elementId", "quantity"])
-        for e in counts:
-            if e["count"] > 0:
-                w.writerow([e["code"], e["count"]])
-        text = out.getvalue()
-        assert "elementId" in text
-        assert "quantity" in text
-        assert len(text.strip().split("\n")) >= 2
+        img.save(buf, "PNG", exif=exif)
+        matrix = image_to_brick_matrix(Image.open(buf))
+        assert matrix[0, 0].tolist() == [0, 0, 255]
 
 
-class TestAPIEndpoints:
-    def test_convert_png_endpoint(self, client, test_image_bytes):
-        """T-11: POST /convert/png → 200 image/png"""
-        resp = client.post(
-            "/convert/png",
-            files={"file": ("test.png", test_image_bytes, "image/png")},
-            data={"bricks": "32", "cell_size": "16"},
-        )
-        assert resp.status_code == 200
-        assert resp.headers["content-type"].startswith("image/png")
+class TestMapping:
+    @pytest.mark.parametrize("dither", [False, True])
+    @pytest.mark.parametrize("limit", [2, 8])
+    def test_max_colors(self, gradient, limit, dither):
+        m = build_mosaic(gradient, 64, max_colors=limit, dither=dither)
+        assert len(np.unique(m.indices)) <= limit
 
-    def test_convert_pdf_endpoint(self, client, test_image_bytes):
-        """T-12: POST /convert/pdf → 200 application/pdf"""
-        resp = client.post(
-            "/convert/pdf",
-            files={"file": ("test.png", test_image_bytes, "image/png")},
-            data={"bricks": "32", "cell_size_mm": "7.0"},
-        )
-        assert resp.status_code == 200
-        assert "application/pdf" in resp.headers["content-type"]
-
-    def test_convert_pdf_zip_endpoint(self, client, test_image_bytes):
-        """T-13: POST /convert/pdf include_csv=true → ZIP"""
-        resp = client.post(
-            "/convert/pdf",
-            files={"file": ("test.png", test_image_bytes, "image/png")},
-            data={"bricks": "32", "cell_size_mm": "7.0", "include_csv": "true"},
-        )
-        assert resp.status_code == 200
-        assert "zip" in resp.headers["content-type"].lower()
-
-    def test_static_files_served(self, client):
-        """T-14: GET / → pas de crash (200 ou 404 si pas de dist/)"""
-        resp = client.get("/")
-        assert resp.status_code in (200, 404)
+    def test_dither_keeps_average_tone(self):
+        grey = np.full((32, 32, 3), 125, dtype=np.uint8)
+        palette = np.array([c.rgb for c in load_palette()])
+        assert len(np.unique(map_to_palette(grey))) == 1
+        mean = palette[map_to_palette(grey, dither=True)].mean()
+        assert mean == pytest.approx(125, abs=6)
 
 
-class TestCropAccuracy:
-    def test_crop_region_accuracy(self):
-        """T-15: crop moitié droite → rouge dominant"""
-        from utils import image_to_brick_matrix, map_to_palette
-        from palette import get_rgb_palette
+class TestConnectors:
+    def test_none_on_a_single_plate(self, gradient):
+        assert build_mosaic(gradient, 32).connectors == []
 
-        arr = np.zeros((200, 400, 3), dtype=np.uint8)
-        arr[:, :200] = [0, 0, 255]
-        arr[:, 200:] = [255, 0, 0]
-        img = Image.fromarray(arr, "RGB")
+    @pytest.mark.parametrize("image", ["gradient", "noise"])
+    def test_bridge_seams_without_changing_the_picture(self, request, image):
+        img = request.getfixturevalue(image)
+        m = build_mosaic(img, 64)
+        assert len(m.connectors) == 2 * 64 // CONNECTOR_SPACING
+        cells = [c for pair in m.connectors for c in pair]
+        assert len(cells) == len(set(cells))
+        for (ra, ca), (rb, cb) in m.connectors:
+            assert (rb - ra, cb - ca) in ((0, 1), (1, 0))
+            assert (ra // 32, ca // 32) != (rb // 32, cb // 32)
+            assert m.indices[ra, ca] == m.indices[rb, cb]
+        plain = map_to_palette(image_to_brick_matrix(img, 64))
+        assert (plain != m.indices).sum() <= len(m.connectors)
 
-        mat = image_to_brick_matrix(img, bricks=8, crop_box=(200, 0, 400, 200))
-        mapped, counts = map_to_palette(mat, get_rgb_palette())
 
-        red = sum(c["count"] for c in counts if c["rgb"][0] > 120 and c["rgb"][1] < 50 and c["rgb"][2] < 50)
-        blue = sum(c["count"] for c in counts if c["rgb"][2] > 120 and c["rgb"][0] < 60 and c["rgb"][1] < 110)
-        assert red > blue, f"Rouge={red} Bleu={blue}"
+class TestParts:
+    @pytest.mark.parametrize("bricks, plates", [(32, 1), (64, 4)])
+    def test_parts_cover_every_stud(self, noise, bricks, plates):
+        parts = parts_list(build_mosaic(noise, bricks))
+        total = {"plate_1x1": 0, "plate_1x2": 0, "baseplate": 0}
+        for p in parts:
+            assert p["count"] > 0
+            total[p["kind"]] += p["count"]
+        assert total["plate_1x1"] + 2 * total["plate_1x2"] == bricks ** 2
+        assert total["baseplate"] == plates
 
 
-class TestConnectingBricks:
-    def test_32_no_connectors(self):
-        """T-16: 32×32 → pas de briques de connexion"""
-        from utils import compute_connecting_bricks
-        assert compute_connecting_bricks(32) == []
+class TestPDF:
+    def test_column_names(self):
+        assert [col_letter(i) for i in (0, 25, 26, 31, 32, 63)] == ["A", "Z", "AA", "AF", "AG", "BL"]
+        assert cell_name((11, 31)) == "AF12"
 
-    def test_64_returns_64_bricks(self):
-        """T-17: 64×64 → 64 briques 1×2"""
-        from utils import compute_connecting_bricks
-        result = compute_connecting_bricks(64)
-        assert len(result) == 1
-        entry = result[0]
-        assert entry["code"] == 3004
-        assert entry["count"] == 64
-        assert "1 x 2" in entry["name"]
+    @pytest.mark.parametrize("lang", ["en", "fr"])
+    @pytest.mark.parametrize("bricks, grids", [(32, 1), (64, 4)])
+    def test_builds(self, noise, lang, bricks, grids):
+        builder = PDFBuilder(build_mosaic(noise, bricks), lang)
+        assert builder.build().startswith(b"%PDF-")
+        assert builder.page == builder.total_pages >= 2 + grids
 
-    def test_other_sizes_empty(self):
-        """T-18: autres tailles → pas de briques de connexion"""
-        from utils import compute_connecting_bricks
-        assert compute_connecting_bricks(16) == []
-        assert compute_connecting_bricks(48) == []
-        assert compute_connecting_bricks(128) == []
 
-    def test_add_connectors_to_counts(self):
-        """T-19: add_connecting_bricks ajoute l'entrée pour 64×64"""
-        from utils import add_connecting_bricks
-        counts = [{"code": "9999", "name": "Test", "count": 5, "rgb": (255, 0, 0)}]
-        result = add_connecting_bricks(counts, 64)
-        assert len(result) == 2
-        assert result[1]["code"] == 3004
-        assert result[1]["count"] == 64
+class TestAPI:
+    def post(self, client, path, data=None, body=None, **form):
+        return client.post(path, files={"file": ("a.png", body or data, "image/png")}, data=form)
 
-    def test_add_connectors_skipped_for_32(self):
-        """T-20: add_connecting_bricks ne touche pas pour 32×32"""
-        from utils import add_connecting_bricks
-        counts = [{"code": "9999", "name": "Test", "count": 5, "rgb": (255, 0, 0)}]
-        result = add_connecting_bricks(counts, 32)
-        assert len(result) == 1  # unchanged
+    def test_convert(self, client, gradient_png):
+        r = self.post(client, "/convert", gradient_png, bricks="64", max_colors="12")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["info"]["bricks"] == 64 and body["info"]["colors"] <= 12
+        assert len(body["matrix"]) == 64
+        assert body["image_png_base64"]
+        assert len(body["palette"]) == 43 and len(body["connectors"]) == 32
 
-    def test_csv_64_includes_connectors(self, client, test_image_bytes):
-        """T-21: CSV 64×64 contient les briques 1×2"""
-        resp = client.post(
-            "/convert/bricks.csv",
-            files={"file": ("test.png", test_image_bytes, "image/png")},
-            data={"bricks": "64"},
-        )
-        assert resp.status_code == 200
-        body = resp.text
-        assert "3004" in body, f"1×2 brick missing from CSV: {body}"
-        assert "64" in body, f"Count 64 missing from CSV: {body}"
+    def test_png(self, client, gradient_png):
+        r = self.post(client, "/convert/png", gradient_png, cell_size="8")
+        assert Image.open(io.BytesIO(r.content)).size == (256, 256)
 
-    def test_csv_32_no_connectors(self, client, test_image_bytes):
-        """T-22: CSV 32×32 ne contient pas les briques 1×2"""
-        resp = client.post(
-            "/convert/bricks.csv",
-            files={"file": ("test.png", test_image_bytes, "image/png")},
-            data={"bricks": "32"},
-        )
-        assert resp.status_code == 200
-        body = resp.text
-        assert "3004" not in body, f"1×2 brick should NOT appear in 32×32 CSV: {body}"
+    @pytest.mark.parametrize("bricks", ["32", "64"])
+    @pytest.mark.parametrize("lang", ["en", "fr"])
+    def test_pdf(self, client, gradient_png, bricks, lang):
+        r = self.post(client, "/convert/pdf", gradient_png, bricks=bricks, lang=lang)
+        assert r.status_code == 200
+        assert r.headers["content-type"] == "application/pdf"
 
-    def test_convert_json_64_includes_connectors(self, client, test_image_bytes):
-        """T-23: POST /convert (JSON) pour 64×64 inclut 1×2 + base plate"""
-        resp = client.post(
-            "/convert",
-            files={"file": ("test.png", test_image_bytes, "image/png")},
-            data={"bricks": "64", "cell_size": "16"},
-        )
-        assert resp.status_code == 200
-        data = resp.json()
-        codes = [c["code"] for c in data["counts"]]
-        assert 3004 in codes, f"1×2 connector missing from /convert counts: {codes}"
-        assert 6061048 in codes, f"Base plate missing from /convert counts: {codes}"
-        # Find the connector entry
-        connector = next(c for c in data["counts"] if c["code"] == 3004)
-        assert connector["count"] == 64
+    def test_zip_csv_matches_csv_endpoint(self, client, gradient_png):
+        form = {"bricks": "64", "include_csv": "true"}
+        archive = zipfile.ZipFile(io.BytesIO(
+            self.post(client, "/convert/pdf", gradient_png, **form).content))
+        assert set(archive.namelist()) == {"build_plan.pdf", "brick_list.csv"}
+        alone = self.post(client, "/convert/bricks.csv", gradient_png, bricks="64").content
+        assert archive.read("brick_list.csv") == alone
+        rows = list(csv.DictReader(io.StringIO(alone.decode())))
+        assert list(rows[0]) == ["elementId", "quantity"]
+        known = {c.plate_1x1 for c in load_palette()} | {c.plate_1x2 for c in load_palette()}
+        assert {int(r["elementId"]) for r in rows} <= known | {6061048}
 
-    def test_convert_json_32_no_connectors(self, client, test_image_bytes):
-        """T-24: POST /convert (JSON) pour 32×32 n'inclut PAS 1×2"""
-        resp = client.post(
-            "/convert",
-            files={"file": ("test.png", test_image_bytes, "image/png")},
-            data={"bricks": "32", "cell_size": "16"},
-        )
-        assert resp.status_code == 200
-        data = resp.json()
-        codes = [c["code"] for c in data["counts"]]
-        assert 3004 not in codes, f"1×2 should NOT appear in 32×32 /convert: {codes}"
-        assert 6061048 in codes, f"Base plate should appear in 32×32 /convert: {codes}"
+    @pytest.mark.parametrize("form", [
+        {"bricks": "0"}, {"bricks": "100000"}, {"cell_size": "5000"}, {"max_colors": "1"},
+        {"crop_left": "9", "crop_right": "5", "crop_top": "0", "crop_bottom": "9"},
+        {"crop_left": "9"},
+    ])
+    def test_bad_parameters(self, client, gradient_png, form):
+        assert self.post(client, "/convert", gradient_png, **form).status_code == 422
 
-    def test_pdf_lang_en_default(self, client, test_image_bytes):
-        """T-25: PDF avec lang=en (défaut) → application/pdf"""
-        resp = client.post(
-            "/convert/pdf",
-            files={"file": ("test.png", test_image_bytes, "image/png")},
-            data={"bricks": "32", "cell_size_mm": "7.0"},
-        )
-        assert resp.status_code == 200
-        assert resp.headers["content-type"].startswith("application/pdf")
-        assert resp.content.startswith(b"%PDF-")
+    def test_bad_language(self, client, gradient_png):
+        assert self.post(client, "/convert/pdf", gradient_png, lang="xx").status_code == 422
 
-    def test_pdf_lang_fr(self, client, test_image_bytes):
-        """T-26: PDF avec lang=fr → application/pdf, même nb de pages que EN"""
-        resp_en = client.post(
-            "/convert/pdf",
-            files={"file": ("test.png", test_image_bytes, "image/png")},
-            data={"bricks": "32", "cell_size_mm": "7.0"},
-        )
-        resp = client.post(
-            "/convert/pdf",
-            files={"file": ("test.png", test_image_bytes, "image/png")},
-            data={"bricks": "32", "cell_size_mm": "7.0", "lang": "fr"},
-        )
-        assert resp.status_code == 200
-        assert resp.headers["content-type"].startswith("application/pdf")
-        assert resp.content.startswith(b"%PDF-")
-        # Same number of pages as EN version
-        pages_en = resp_en.content.decode("latin-1", errors="replace").count("/Type /Page") - 1
-        pages_fr = resp.content.decode("latin-1", errors="replace").count("/Type /Page") - 1
-        assert pages_en == pages_fr, f"FR pages ({pages_fr}) ≠ EN pages ({pages_en})"
+    def test_not_an_image(self, client, gradient_png):
+        assert self.post(client, "/convert", b"not an image").status_code == 400
+        assert self.post(client, "/convert", gradient_png[:200]).status_code == 400
 
-    def test_pdf_64x64_multi_page(self, client, test_image_bytes):
-        """T-27: PDF 64×64 fait plus de 3 pages (titre + prep + 4 quadrants)"""
-        resp = client.post(
-            "/convert/pdf",
-            files={"file": ("test.png", test_image_bytes, "image/png")},
-            data={"bricks": "64", "cell_size_mm": "7.0", "lang": "en"},
-        )
-        assert resp.status_code == 200
-        assert resp.content.startswith(b"%PDF-")
-        # Count pages: PDF has %%EOF marker per section, but simpler —
-        # just check total size > 2× the 32× version (rough page count signal)
-        # Or count "Page " occurrences as a heuristic
-        body = resp.content.decode("latin-1", errors="replace")
-        pages = body.count("/Type /Page") - body.count("/Type /Pages")
-        assert pages >= 5, f"Expected 5+ pages for 64×64 PDF, got {pages}"
+    def test_too_many_pixels(self, client):
+        big = png(Image.new("1", (10000, 7000)))
+        assert self.post(client, "/convert", big).status_code == 413
+
+    def test_health(self, client):
+        assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_preview_keeps_colors(gradient):
+    m = build_mosaic(gradient, 32)
+    img = np.asarray(render_preview(m, 16))
+    assert (img[8::16, 8::16] == m.rgb).all()
+
+
+def test_page_is_never_cached_but_scripts_are(tmp_path):
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<p>page</p>")
+    (tmp_path / "assets" / "app-abc123.js").write_text("1")
+    c = TestClient(FrontendFiles(directory=tmp_path, html=True))
+    page = c.get("/")
+    assert page.headers["cache-control"] == "no-cache"
+    again = c.get("/", headers={"If-None-Match": page.headers["etag"]})
+    assert again.status_code == 304 and again.headers["cache-control"] == "no-cache"
+    assert "immutable" in c.get("/assets/app-abc123.js").headers["cache-control"]
+
+
+def test_script_removed_by_an_update_reloads_the_page(tmp_path):
+    app = FastAPI()
+    app.mount("/", FrontendFiles(directory=tmp_path, html=True))
+    c = TestClient(app)
+    old = c.get("/assets/Mosaic3D-old.js")
+    assert old.status_code == 200 and "location.reload()" in old.text
+    assert old.headers["content-type"].startswith("text/javascript")
+    assert old.headers["cache-control"] == "no-store"
+    assert c.get("/assets/missing.css").status_code == 404
+    assert c.get("/missing.js").status_code == 404
+
+
+class TestProtection:
+    def client(self, **options):
+        app = FastAPI()
+        app.add_middleware(Protection, **options)
+
+        @app.post("/convert")
+        async def convert(request: Request):
+            return len(await request.body())
+
+        @app.get("/")
+        def home():
+            return "ok"
+
+        return TestClient(app)
+
+    def test_body_limit(self):
+        c = self.client(max_body=100)
+        assert c.post("/convert", content=b"x" * 100).json() == 100
+        assert c.post("/convert", content=b"x" * 101).status_code == 413
+        # Chunked upload: no Content-Length to rely on
+        assert c.post("/convert", content=iter([b"x" * 60, b"x" * 60])).status_code == 413
+
+    def test_rate_limit_applies_to_conversions_only(self):
+        c = self.client(max_body=100, per_minute=2)
+        assert [c.post("/convert").status_code for _ in range(3)] == [200, 200, 429]
+        assert c.get("/").status_code == 200
+
+    def test_security_headers(self, client):
+        headers = client.get("/health").headers
+        assert "default-src 'self'" in headers["content-security-policy"]
+        assert headers["x-content-type-options"] == "nosniff"
